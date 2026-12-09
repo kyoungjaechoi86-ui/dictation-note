@@ -1,0 +1,502 @@
+// 받아쓰기 노트 - 웹앱 본체
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ls = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+const DEMO = ["Good morning, everyone.", "Could you tell me where the nearest subway station is?", "I've been meaning to call you all week.", "It's not as difficult as it looks.", "Let's grab a coffee after the meeting."];
+const cfg = Object.assign({ gClient: '', helper: 'http://localhost:8765', speed: '1', auto: false }, ls.get('dn:cfg') || {});
+const saveCfg = () => ls.set('dn:cfg', cfg);
+
+/* ---------------- 로컬 저장소 (IndexedDB) ---------------- */
+let idb = null;
+const openDB = () => new Promise(res => {
+  try {
+    const r = indexedDB.open('dictnote-app', 1);
+    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('proj', { keyPath: 'id' }); d.createObjectStore('media'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null);
+  } catch { res(null); }
+});
+const mem = { proj: new Map(), media: new Map() };
+function tx(store, mode, fn) {
+  return new Promise((res, rej) => {
+    const t = idb.transaction(store, mode); const r = fn(t.objectStore(store));
+    t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  });
+}
+const db = {
+  all: async () => idb ? await tx('proj', 'readonly', s => s.getAll()) : [...mem.proj.values()],
+  get: async id => idb ? await tx('proj', 'readonly', s => s.get(id)) : mem.proj.get(id),
+  put: async p => { if (idb) await tx('proj', 'readwrite', s => s.put(p)); else mem.proj.set(p.id, p); },
+  putMedia: async (id, b) => { if (idb) await tx('media', 'readwrite', s => s.put(b, id)); else mem.media.set(id, b); },
+  getMedia: async id => idb ? await tx('media', 'readonly', s => s.get(id)) : mem.media.get(id),
+  delMedia: async id => { if (idb) await tx('media', 'readwrite', s => s.delete(id)); else mem.media.delete(id); },
+};
+
+/* ---------------- 자막·문장 처리 ---------------- */
+function tsec(t) { const p = t.replace(',', '.').split(':').map(Number); return p.length == 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; }
+function clean(t) { return t.replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').replace(/\[[^\]]*\]|\([A-Z][A-Z \-]+\)|♪+/g, '').replace(/^\s*-\s*/gm, '').replace(/^[A-Z][A-Z ]+:\s*/gm, '').replace(/\s+/g, ' ').trim(); }
+function parseSub(txt) {
+  const out = [], re = /((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})[^\n]*\n([\s\S]*?)(?=\n\s*\n|$)/g;
+  let m; txt = txt.replace(/\r/g, '') + '\n';
+  while ((m = re.exec(txt))) { const text = clean(m[3]); if (/[A-Za-z0-9]/.test(text)) out.push({ s: tsec(m[1]), e: tsec(m[2]), text }); }
+  return out;
+}
+function merge(cues) {
+  const out = []; let cur = null;
+  for (const c of cues) {
+    if (cur && c.s - cur.e > 1.5) { out.push(cur); cur = null; }
+    if (!cur) cur = { ...c }; else { cur.e = c.e; cur.text += ' ' + c.text; }
+    if (/[.?!…]["'”’)]*$/.test(cur.text) || cur.text.split(' ').length > 30) { out.push(cur); cur = null; }
+  }
+  if (cur) out.push(cur); return out;
+}
+const norm = ch => ch.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const isA = ch => /[a-z0-9]/.test(norm(ch));
+const letters = t => [...t].filter(isA).map(norm);
+const mask = t => [...t].map(ch => isA(ch) ? '*' : ch).join('');
+const fmt = t => { t = Math.max(0, t); return Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0'); };
+const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/* ---------------- 상태 ---------------- */
+let P = null, mediaUrl = null, mediaFor = null, nav = [], ni = 0, pos = 0, miss = 0, stopAt = null, raf = 0, filter = 'all', view = 'home', saveT = 0, busyWork = false;
+const media = $('media');
+$('speed').value = cfg.speed; $('oAuto').checked = !!cfg.auto;
+const cur = () => nav[ni];
+
+function touch(p) { p.updated = Date.now(); }
+async function saveNow(p) { await db.put(p).catch(() => {}); pushProject(p); }
+function persist() { const p = P; if (!p) return; touch(p); clearTimeout(saveT); db.put(p).catch(() => {}); saveT = setTimeout(() => pushProject(p), 1500); }
+
+/* ---------------- 화면 전환 (뒤로가기는 앱 안에서만 이동) ---------------- */
+function show(v, push = true) {
+  view = v;
+  ['Home', 'Proj', 'Prac', 'Set'].forEach(n => $('v' + n).classList.toggle('hide', n.toLowerCase() !== v));
+  $('crumb').textContent = v === 'proj' && P ? '› ' + P.name : v === 'prac' && P ? '› ' + P.name + ' › 받아쓰기' : v === 'set' ? '› 설정' : '';
+  if (v !== 'prac') { media.pause(); try { speechSynthesis.cancel(); } catch {} }
+  if (push && location.hash !== '#' + v) history.pushState({ v }, '', '#' + v);
+  window.scrollTo(0, 0);
+}
+window.addEventListener('popstate', e => {
+  const v = (e.state && e.state.v) || 'home';
+  if ((v === 'proj' || v === 'prac') && !P) { renderHome(); return show('home', false); }
+  if (v === 'home') renderHome(); if (v === 'proj') renderProj(); if (v === 'set') renderSet();
+  if (v === 'prac') { renderProj(); return show('proj', false); }
+  show(v, false);
+});
+window.addEventListener('beforeunload', e => { if (busyWork) { e.preventDefault(); e.returnValue = ''; } });
+$('goHome').onclick = () => { renderHome(); show('home'); };
+$('goSet').onclick = () => { renderSet(); show('set'); };
+$('crumb').onclick = () => { if (view === 'prac') { renderProj(); show('proj'); } };
+
+/* ---------------- 1. 첫 화면 ---------------- */
+async function listProjects() { return (await db.all().catch(() => [])).filter(p => !p.deleted).sort((a, b) => b.updated - a.updated); }
+async function renderHome() {
+  const ps = await listProjects();
+  $('plist').innerHTML = ps.length ? ps.map(p => {
+    const d = Object.keys(p.done).length, f = Object.keys(p.fav).length, n = p.cues.length;
+    return '<div class="proj" data-id="' + esc(p.id) + '"><div class="ico">' + (p.demo ? 'DEMO' : p.isVideo ? 'VIDEO' : 'AUDIO') + '</div><div><b>' + esc(p.name) + '</b><small>' + d + ' / ' + n + ' 문장 완료 · 즐겨찾기 ' + f + ' · ' + esc(new Date(p.updated).toLocaleDateString('ko-KR')) + '</small><div class="pbar"><i style="width:' + (n ? d / n * 100 : 0) + '%"></i></div></div><span style="color:var(--mute)">›</span></div>';
+  }).join('') : '<div class="empty">아직 프로젝트가 없습니다.' + (gd.ok() ? '' : ' 다른 기기에서 만든 프로젝트를 보려면 구글 드라이브를 연결하세요.') + '</div>';
+  const notes = [];
+  if (!cfg.gClient) notes.push('동기화가 아직 설정되지 않았습니다. 오른쪽 위 설정에서 구글 드라이브를 연결하면 PC와 아이패드가 같은 목록을 씁니다.');
+  else if (!gd.ok()) notes.push('오른쪽 위 "구글 연결"을 누르면 다른 기기와 동기화됩니다.');
+  else { const q = await gd.quota().catch(() => null); if (q) notes.push('구글 드라이브 사용량: ' + (q.usage / 1e9).toFixed(1) + 'GB / ' + (q.limit ? (q.limit / 1e9).toFixed(0) + 'GB' : '무제한') + ' (지메일·사진 포함)'); }
+  $('setupNote').textContent = notes.join(' '); $('setupNote').classList.toggle('hide', !notes.length);
+  checkHelper();
+}
+$('plist').onclick = async e => {
+  const el = e.target.closest('.proj'); if (!el) return;
+  P = await db.get(el.dataset.id); if (P) { filter = 'all'; renderProj(); show('proj'); if (P.uploadErr) retryUpload(P).then(() => { if (view === 'proj') renderProj(); }); }
+};
+function err(t) { $('err').textContent = t; $('err').classList.toggle('hide', !t); }
+function prog(msg, pct) {
+  $('prog').classList.toggle('hide', msg == null);
+  if (msg != null) { $('progMsg').textContent = msg; $('progBar').style.width = (pct || 0) + '%'; }
+}
+
+let helperOk = false;
+async function checkHelper() {
+  try {
+    const r = await fetch(cfg.helper.replace(/\/$/, '') + '/health', { cache: 'no-store' });
+    const j = await r.json(); helperOk = !!j.ok;
+    $('helperSt').innerHTML = '<span class="ok">Whisper 도우미 연결됨</span> (모델 ' + esc(j.model) + '). 파일을 고르면 이 PC에서 무료로 문장을 나눕니다.';
+  } catch {
+    helperOk = false;
+    $('helperSt').innerHTML = '새 프로젝트 분석은 <b>윈도우 PC에서 Whisper 도우미(start.bat)를 켠 상태</b>에서만 됩니다. 이 기기에서는 만들어진 프로젝트로 연습할 수 있습니다.';
+  }
+  $('bCreate').disabled = !helperOk;
+  return helperOk;
+}
+
+async function finishProject(p, blob) {
+  // 미디어 저장, 업로드, 번역, 동기화
+  await db.putMedia(p.id, blob).catch(() => {});
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(blob); mediaFor = p.id; media.src = mediaUrl;
+  await db.put(p).catch(() => {});
+  if (gd.ok()) await uploadMedia(p, blob);
+  else p.uploadErr = '구글 드라이브가 연결되지 않아 아이패드로 보내지 못했습니다. 연결한 뒤 PC에서 이 프로젝트를 다시 열면 올라갑니다.';
+  touch(p); await saveNow(p);
+}
+
+
+/* 미디어 업로드·다운로드 (구글 드라이브) */
+async function uploadMedia(p, blob) {
+  try {
+    const name = 'media-' + p.id + (p.isVideo ? '.mp4' : '.m4a');
+    p.mediaFileId = await gd.uploadBig(name, blob, { dnType: 'media', pid: p.id }, f => prog('아이패드용 파일 올리는 중 ' + Math.round(f * 100) + '% (' + (blob.size / 1e6).toFixed(0) + 'MB)', 90 + f * 8));
+    p.mediaSize = blob.size; p.mediaType = blob.type || (p.isVideo ? 'video/mp4' : 'audio/mp4'); delete p.uploadErr;
+  } catch (e) { p.uploadErr = '올리기 실패: ' + (e.message || e) + ' PC에서 이 프로젝트를 다시 열면 다시 시도합니다.'; }
+}
+async function retryUpload(p) {
+  const b = await db.getMedia(p.id).catch(() => null);
+  if (!b || !gd.ok() || p.mediaFileId) return;
+  await uploadMedia(p, b); touch(p); await saveNow(p);
+}
+
+$('bCreate').onclick = async () => {
+  err(''); const mf = $('fMedia').files[0];
+  if (!mf) return err('영상·음성 파일을 먼저 골라 주세요.');
+  if (cfg.gClient && (!gd.tok || gd.tok.exp < Date.now() + 40 * 60000)) gd.connect();  // 긴 분석 뒤 올리기 전에 연결이 끊기지 않도록
+  if (!(await checkHelper())) return err('Whisper 도우미에 연결되지 않았습니다. PC에서 start.bat을 실행했는지 확인해 주세요.');
+  busyWork = true; $('bCreate').disabled = true;
+  const base = cfg.helper.replace(/\/$/, '');
+  try {
+    prog('파일을 도우미로 보내는 중', 2);
+    const r = await fetch(base + '/jobs', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(mf.name), 'Content-Type': 'application/octet-stream' }, body: mf });
+    const { id } = await r.json();
+    let job;
+    for (;;) {
+      await new Promise(res => setTimeout(res, 1500));
+      job = await (await fetch(base + '/jobs/' + id, { cache: 'no-store' })).json();
+      if (job.stage === 'error') throw new Error(job.msg);
+      if (job.stage === 'done') break;
+      const pct = job.stage === 'transcribe' ? 5 + job.pct * 0.75 : job.stage === 'compress' ? 82 : 4;
+      prog(job.msg + (job.stage === 'transcribe' ? ' ' + job.pct + '%' : ''), pct);
+    }
+    prog('결과 받는 중', 88);
+    const blob = await (await fetch(base + '/jobs/' + id + '/media')).blob();
+    fetch(base + '/jobs/' + id, { method: 'DELETE' }).catch(() => {});
+    const res = job.result;
+    const p = { id: newId(), name: $('pName').value.trim() || mf.name.replace(/\.[^.]+$/, ''), mediaName: mf.name, isVideo: res.isVideo, cues: res.sentences, done: {}, fav: {}, ko: {}, vocab: [], idx: 0, offset: 0, created: Date.now(), updated: Date.now() };
+    await finishProject(p, new Blob([blob], { type: res.mediaType }));
+    P = p; $('fMedia').value = ''; $('pName').value = ''; prog(null);
+    filter = 'all'; renderProj(); show('proj');
+  } catch (e) {
+    prog(null); err('분석 실패: ' + (e.message || e));
+  } finally { busyWork = false; $('bCreate').disabled = !helperOk; }
+};
+$('bCreateSub').onclick = async () => {
+  err(''); const mf = $('fMedia').files[0], sf = $('fSub').files[0];
+  if (!mf || !sf) return err('영상·음성 파일과 자막 파일을 모두 골라 주세요.');
+  const cues = merge(parseSub(await sf.text()));
+  if (!cues.length) return err('자막에서 시간 정보를 찾지 못했습니다. SRT 또는 VTT 형식인지 확인해 주세요.');
+  busyWork = true;
+  try {
+    const p = { id: newId(), name: $('pName').value.trim() || mf.name.replace(/\.[^.]+$/, ''), mediaName: mf.name, isVideo: /^video/.test(mf.type) || /\.(mp4|mov|webm)$/i.test(mf.name), cues, done: {}, fav: {}, ko: {}, vocab: [], idx: 0, offset: 0, created: Date.now(), updated: Date.now() };
+    prog('저장 중', 50); await finishProject(p, mf); prog(null);
+    P = p; filter = 'all'; renderProj(); show('proj');
+  } catch (e) { prog(null); err('만들기 실패: ' + (e.message || e)); } finally { busyWork = false; }
+};
+$('bDemo').onclick = async () => {
+  P = (await db.get('demo').catch(() => null)) || { id: 'demo', demo: true, name: '예문 체험', mediaName: '기기 음성 읽기', isVideo: false, cues: DEMO.map(t => ({ s: 0, e: 0, text: t })), done: {}, fav: {}, ko: {}, vocab: [], idx: 0, offset: 0, created: Date.now(), updated: Date.now() };
+  P.deleted = false; await db.put(P).catch(() => {}); filter = 'all'; renderProj(); show('proj');
+};
+
+/* ---------------- 2. 프로젝트 화면 ---------------- */
+const passF = (f, i) => f === 'all' || (f === 'fav' && P.fav[i]) || (f === 'todo' && !P.done[i]) || (f === 'done' && P.done[i]);
+function renderProj() {
+  if (!P) return;
+  const n = P.cues.length, d = Object.keys(P.done).length, f = Object.keys(P.fav).length;
+  $('pTitle').textContent = P.name;
+  $('pStat').textContent = P.mediaName + ' · ' + n + '문장 · 완료 ' + d + ' · 즐겨찾기 ' + f;
+  $('bResume').textContent = P.idx > 0 ? '이어서 하기 (' + (P.idx + 1) + '번부터)' : '처음부터 시작';
+  $('bFavRun').disabled = !f;
+  const msgs = [];
+  if (P.uploadErr) msgs.push('아이패드용 파일: ' + P.uploadErr);
+  $('projMsg').textContent = msgs.join(' '); $('projMsg').classList.toggle('hide', !msgs.length);
+  [...$('tabs').children].forEach(b => b.classList.toggle('on', b.dataset.f === filter));
+  const rows = P.cues.map((c, i) => passF(filter, i) ? '<li data-i="' + i + '" class="' + (P.fav[i] ? 'fav' : '') + '"><span class="n">' + String(i + 1).padStart(2, '0') + '</span><span class="x' + (P.done[i] ? ' ok' : '') + '">' + esc(P.done[i] ? c.text : mask(c.text)) + '</span><button class="star' + (P.fav[i] ? ' on' : '') + '" data-s="' + i + '" aria-label="즐겨찾기">' + (P.fav[i] ? '★' : '☆') + '</button></li>' : '').join('');
+  $('slist').innerHTML = rows || '<li style="cursor:default;display:block;color:var(--mute);padding:20px">해당하는 문장이 없습니다.</li>';
+}
+$('tabs').onclick = e => { const b = e.target.closest('button'); if (b) { filter = b.dataset.f; renderProj(); } };
+$('slist').onclick = e => {
+  const s = e.target.closest('.star'); if (s) { toggleFav(+s.dataset.s); renderProj(); return; }
+  const li = e.target.closest('li[data-i]'); if (li) practice(+li.dataset.i, filter);
+};
+$('bResume').onclick = () => practice(P.idx, 'all');
+$('bFavRun').onclick = () => { const f = Object.keys(P.fav).map(Number).sort((a, b) => a - b); if (f.length) practice(f[0], 'fav'); };
+$('bDel').onclick = async () => {
+  if (!$('bDel').dataset.ok) {
+    $('bDel').dataset.ok = 1; $('bDel').textContent = '한 번 더 누르면 삭제';
+    setTimeout(() => { delete $('bDel').dataset.ok; $('bDel').textContent = '프로젝트 삭제'; }, 3000); return;
+  }
+  const p = P; p.deleted = true; touch(p); await saveNow(p); db.delMedia(p.id).catch(() => {});
+  if (gd.ok() && p.mediaFileId) gd.del(p.mediaFileId).catch(() => {});
+  if (mediaFor === p.id) mediaFor = null; P = null; renderHome(); show('home');
+};
+function toggleFav(i) { if (P.fav[i]) delete P.fav[i]; else P.fav[i] = true; persist(); }
+
+/* ---------------- 3. 연습 화면 ---------------- */
+async function practice(i, f) {
+  nav = P.cues.map((c, k) => k).filter(k => passF(f || 'all', k));
+  if (!nav.includes(i)) nav = P.cues.map((c, k) => k);
+  ni = Math.max(0, nav.indexOf(i)); $('oOffset').value = P.offset || 0;
+  show('prac'); renderVocab(); go(ni, false); $('type').focus(); await loadMedia();
+}
+async function loadMedia() {
+  const p = P;
+  $('relink').classList.add('hide'); $('fname').classList.add('hide');
+  if (p.demo) { media.pause(); media.style.visibility = 'hidden'; $('fname').innerHTML = esc(p.name) + '<small>예문은 기기의 영어 음성으로 읽어 줍니다</small>'; $('fname').classList.remove('hide'); return; }
+  if (mediaFor !== p.id) {
+    let b = await db.getMedia(p.id).catch(() => null);
+    if (!b && p.mediaFileId && gd.ok()) {
+      $('fname').classList.remove('hide');
+      try {
+        b = await gd.download(p.mediaFileId, f => { $('fname').innerHTML = esc(p.mediaName) + '<small>구글 드라이브에서 받는 중 ' + Math.round(f * 100) + '% (처음 한 번만, ' + ((p.mediaSize || 0) / 1e6).toFixed(0) + 'MB)</small>'; });
+        b = new Blob([b], { type: p.mediaType || 'video/mp4' }); db.putMedia(p.id, b).catch(() => {});
+      } catch { b = null; }
+    }
+    if (P !== p) return;
+    if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+    mediaUrl = b ? URL.createObjectURL(b) : null; mediaFor = b ? p.id : null; if (b) media.src = mediaUrl;
+  }
+  $('fname').classList.add('hide');
+  if (!mediaUrl || mediaFor !== p.id) {
+    media.style.visibility = 'hidden';
+    $('relinkMsg').textContent = p.mediaFileId && !gd.ok() ? '오른쪽 위 "구글 연결"을 누르면 동기화된 파일을 받을 수 있습니다. 또는 같은 파일을 직접 골라 주세요.' : '이 기기에 파일이 없습니다. 같은 파일을 골라 주세요.';
+    $('relink').classList.remove('hide'); return;
+  }
+  media.style.visibility = p.isVideo ? 'visible' : 'hidden';
+  if (!p.isVideo) { $('fname').innerHTML = esc(p.mediaName) + '<small>음성 파일</small>'; $('fname').classList.remove('hide'); }
+}
+$('fRelink').onchange = async () => {
+  const f = $('fRelink').files[0]; if (!f) return;
+  await db.putMedia(P.id, f).catch(() => {});
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(f); mediaFor = P.id; media.src = mediaUrl; loadMedia();
+};
+
+function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; miss = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playCur(); }
+const tot = () => letters(P.cues[cur()].text).length;
+function render() {
+  const i = cur(), c = P.cues[i], done = pos >= tot();
+  $('no').textContent = String(i + 1).padStart(2, '0') + ' / ' + P.cues.length + (nav.length < P.cues.length ? ' (선택 ' + (ni + 1) + '/' + nav.length + ')' : '');
+  $('bFav').classList.toggle('on', !!P.fav[i]); $('bFav').firstChild.textContent = P.fav[i] ? '★ 즐겨찾기' : '☆ 즐겨찾기';
+  const s = $('sent'); s.classList.toggle('done', done);
+  if (done) {
+    s.innerHTML = c.text.split(/(\s+)/).map(w => /[A-Za-z]/.test(w) ? '<span class="w" data-w="' + esc(w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '')) + '">' + esc(w) + '</span>' : esc(w)).join('');
+  } else {
+    let n = 0, h = '';
+    for (const ch of c.text) { if (!isA(ch)) { h += esc(ch); continue; } h += n < pos ? esc(ch) : '<span class="m' + (n === pos ? ' cur' : '') + '">*</span>'; n++; }
+    s.innerHTML = h;
+  }
+  $('miss').textContent = miss; $('doneN').textContent = Object.keys(P.done).length + ' / ' + P.cues.length;
+  $('tm').textContent = P.demo ? '' : fmt(c.s) + ' – ' + fmt(c.e);
+  $('bPrev').disabled = ni === 0; $('bNext').disabled = ni === nav.length - 1;
+}
+function playCur() {
+  const c = P.cues[cur()], rate = +$('speed').value;
+  if (P.demo) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(c.text); u.lang = 'en-US'; u.rate = rate; speechSynthesis.speak(u); } catch {} return; }
+  if (!mediaUrl || mediaFor !== P.id) return;
+  const off = +$('oOffset').value || 0; media.playbackRate = rate; media.currentTime = Math.max(0, c.s + off - 0.2); stopAt = c.e + off + 0.25;
+  const pr = media.play(); if (pr && pr.catch) pr.catch(() => {});
+}
+function tick() { if (stopAt !== null && media.currentTime >= stopAt) { media.pause(); stopAt = null; return; } if (!media.paused) raf = requestAnimationFrame(tick); }
+media.addEventListener('play', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); });
+function complete() {
+  P.done[cur()] = true; persist(); render();
+  if ($('oAuto').checked && ni < nav.length - 1) { const k = ni; setTimeout(() => { if (ni === k && view === 'prac') go(ni + 1); }, 1500); }
+}
+function typeChar(ch) {
+  if (pos >= tot()) return;
+  if (norm(ch) === letters(P.cues[cur()].text)[pos]) { pos++; render(); if (pos >= tot()) complete(); }
+  else {
+    miss++; $('miss').textContent = miss; const s = $('sent'); s.classList.remove('shake'); void s.offsetWidth; s.classList.add('shake');
+    $('type').classList.add('bad'); setTimeout(() => $('type').classList.remove('bad'), 250);
+  }
+}
+function hint() { if (pos < tot()) { pos++; miss++; render(); if (pos >= tot()) complete(); } }
+function word() { const t = P.cues[cur()].text; let n = 0, st = false; for (const ch of t) { if (!isA(ch)) { if (st && ch === ' ') break; continue; } if (n >= pos) { st = true; pos++; } n++; } miss++; render(); if (pos >= tot()) complete(); }
+function favKey() { toggleFav(cur()); render(); }
+
+$('type').addEventListener('input', () => { const v = $('type').value; $('type').value = ''; for (const ch of v) { if (ch === ' ') playCur(); else if (isA(ch)) typeChar(ch); } });
+function keys(e) {
+  const k = e.key;
+  if (k === ' ') { e.preventDefault(); playCur(); }
+  else if (k === 'PageDown' || k === 'Enter') { e.preventDefault(); go(ni + 1); }
+  else if (k === 'PageUp') { e.preventDefault(); go(ni - 1); }
+  else if (k === 'Home') { e.preventDefault(); favKey(); }
+  else if (k === 'Tab') { e.preventDefault(); hint(); }
+  else if (k === 'Backspace' || k === 'Escape') { e.preventDefault(); }
+  else return false;
+  return true;
+}
+$('type').addEventListener('keydown', e => { if (!e.isComposing) keys(e); });
+document.addEventListener('keydown', e => {
+  if (view !== 'prac' || e.target === $('type') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (keys(e)) { $('type').focus(); return; }
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $('type').focus(); if (isA(e.key)) typeChar(e.key); }
+});
+const rf = f => () => { f(); $('type').focus(); };
+$('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(playCur); $('bFav').onclick = rf(favKey);
+$('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = tot(); miss++; render(); });
+$('bList').onclick = () => { filter = 'all'; renderProj(); show('proj'); };
+$('speed').onchange = () => { cfg.speed = $('speed').value; saveCfg(); $('type').focus(); };
+$('oAuto').onchange = () => { cfg.auto = $('oAuto').checked; saveCfg(); };
+$('oOffset').onchange = () => { P.offset = +$('oOffset').value || 0; persist(); };
+
+/* ---------------- 단어장 (네이버 사전 링크, 무료) ---------------- */
+const naver = w => 'https://en.dict.naver.com/#/search?query=' + encodeURIComponent(w);
+function lookup(w) {
+  w = w.trim().replace(/[^A-Za-z0-9' -]/g, ''); if (!w) return; $('dq').value = w;
+  const saved = P && (P.vocab || []).includes(w);
+  $('dout').innerHTML = '<div class="hw">' + esc(w) + '</div><div class="row" style="gap:8px;margin:6px 0"><a class="dlink" href="' + esc(naver(w)) + '" target="_blank" rel="noopener">네이버 영어사전에서 뜻 보기 ↗</a><button id="bSave" style="min-height:36px;font-size:13px">' + (saved ? '저장됨' : '단어장에 저장') + '</button></div>';
+  $('bSave').onclick = () => { P.vocab = P.vocab || []; if (!P.vocab.includes(w)) { P.vocab.unshift(w); persist(); renderVocab(); } $('bSave').textContent = '저장됨'; };
+}
+$('sent').onclick = e => { const w = e.target.closest('.w'); if (w) lookup(w.dataset.w); };
+$('dform').addEventListener('submit', e => { e.preventDefault(); lookup($('dq').value); });
+function renderVocab() {
+  const v = (P && P.vocab) || [];
+  $('vocab').innerHTML = v.length ? v.map(w => '<span class="vw"><a href="' + esc(naver(w)) + '" target="_blank" rel="noopener">' + esc(w) + '</a><button data-x="' + esc(w) + '" aria-label="삭제">×</button></span>').join('') : '<span class="hint" style="margin:0">저장한 단어가 여기에 모입니다. 단어를 누르면 네이버 사전이 열립니다.</span>';
+}
+$('vocab').onclick = e => { const b = e.target.closest('button[data-x]'); if (b) { P.vocab = P.vocab.filter(x => x !== b.dataset.x); persist(); renderVocab(); } };
+
+/* ---------------- 동기화 (구글 드라이브, drive.file 권한: 이 앱이 만든 파일만 접근) ---------------- */
+const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
+const gd = {
+  tok: ls.get('dn:gtok'), client: null, folder: null,
+  ok() { return !!(this.tok && this.tok.exp > Date.now() + 60000); },
+  init() {
+    if (!cfg.gClient || !window.google || !google.accounts) return false;
+    this.client = google.accounts.oauth2.initTokenClient({
+      client_id: cfg.gClient, scope: 'https://www.googleapis.com/auth/drive.file',
+      callback: r => {
+        if (r.error) { syncSt('구글 연결 실패', 'bad'); return; }
+        this.tok = { t: r.access_token, exp: Date.now() + (r.expires_in - 60) * 1000 }; ls.set('dn:gtok', this.tok);
+        renderSet(); syncAll();
+      },
+    });
+    return true;
+  },
+  connect() { if (!this.client && !this.init()) { alertSet('구글 로그인 모듈을 불러오지 못했습니다. 인터넷 연결과 Client ID를 확인해 주세요.'); return; } this.client.requestAccessToken({ prompt: this.tok ? '' : 'consent' }); },
+  async req(url, opt = {}) {
+    if (!this.ok()) throw new Error('구글 연결이 끊겼습니다. 오른쪽 위 "구글 연결"을 눌러 주세요.');
+    const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + this.tok.t, ...(opt.headers || {}) } });
+    if (r.status === 401) { this.tok = null; ls.set('dn:gtok', null); updSync(); throw new Error('구글 연결이 만료됐습니다. "구글 연결"을 다시 눌러 주세요.'); }
+    if (!r.ok) throw new Error('구글 드라이브 오류 ' + r.status + ': ' + (await r.text()).slice(0, 200));
+    return r;
+  },
+  async ensureFolder() {
+    if (this.folder) return this.folder;
+    const q = encodeURIComponent("name='받아쓰기 노트' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    const j = await (await this.req(API + '/files?q=' + q + '&fields=files(id)&spaces=drive')).json();
+    if (j.files.length) return (this.folder = j.files[0].id);
+    const c = await (await this.req(API + '/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '받아쓰기 노트', mimeType: 'application/vnd.google-apps.folder' }) })).json();
+    return (this.folder = c.id);
+  },
+  async list() {
+    const f = await this.ensureFolder(); let out = [], page = '';
+    do {
+      const q = encodeURIComponent("'" + f + "' in parents and trashed=false");
+      const j = await (await this.req(API + '/files?q=' + q + '&pageSize=1000&fields=nextPageToken,files(id,name,appProperties)' + (page ? '&pageToken=' + page : ''))).json();
+      out = out.concat(j.files); page = j.nextPageToken;
+    } while (page);
+    return out;
+  },
+  async putJson(id, name, obj, props) {
+    const meta = id ? { appProperties: props } : { name, parents: [await this.ensureFolder()], appProperties: props, mimeType: 'application/json' };
+    const bd = 'dn' + Math.random().toString(36).slice(2);
+    const body = '--' + bd + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) + '\r\n--' + bd + '\r\nContent-Type: application/json\r\n\r\n' + JSON.stringify(obj) + '\r\n--' + bd + '--';
+    const r = await this.req(UP + '/files' + (id ? '/' + id : '') + '?uploadType=multipart&fields=id', { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body });
+    return (await r.json()).id;
+  },
+  async getJson(id) { return await (await this.req(API + '/files/' + id + '?alt=media')).json(); },
+  async uploadBig(name, blob, props, onProg) {
+    const init = await this.req(UP + '/files?uploadType=resumable&fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': blob.type || 'application/octet-stream', 'X-Upload-Content-Length': String(blob.size) }, body: JSON.stringify({ name, parents: [await this.ensureFolder()], appProperties: props }) });
+    const loc = init.headers.get('Location'); if (!loc) throw new Error('업로드 주소를 받지 못했습니다.');
+    const CH = 16 * 256 * 1024 * 4; let off = 0;
+    for (;;) {
+      const end = Math.min(off + CH, blob.size);
+      const r = await fetch(loc, { method: 'PUT', headers: { 'Content-Range': 'bytes ' + off + '-' + (end - 1) + '/' + blob.size }, body: blob.slice(off, end) });
+      if (r.status === 200 || r.status === 201) { onProg && onProg(1); return (await r.json()).id; }
+      if (r.status !== 308) throw new Error('업로드 오류 ' + r.status);
+      const rg = r.headers.get('Range'); off = rg ? +rg.split('-')[1] + 1 : end; onProg && onProg(off / blob.size);
+    }
+  },
+  async download(id, onProg) {
+    const r = await this.req(API + '/files/' + id + '?alt=media');
+    const len = +r.headers.get('Content-Length') || 0;
+    if (!r.body || !len) return await r.blob();
+    const rd = r.body.getReader(), parts = []; let got = 0;
+    for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onProg && onProg(got / len); }
+    return new Blob(parts);
+  },
+  async del(id) { await this.req(API + '/files/' + id, { method: 'DELETE' }); },
+  async quota() { const j = await (await this.req(API + '/about?fields=storageQuota')).json(); return { usage: +j.storageQuota.usage, limit: +(j.storageQuota.limit || 0) }; },
+};
+let syncing = false, fileIds = {};
+function syncSt(t, cls) { $('syncSt').textContent = t; $('syncSt').className = 'sync ' + (cls || ''); }
+function updSync() {
+  const need = cfg.gClient && !gd.ok();
+  $('bConnect').classList.toggle('hide', !need);
+  if (!cfg.gClient) syncSt('동기화 꺼짐'); else if (need) syncSt('연결 필요', 'bad');
+}
+async function pushProject(p) {
+  if (!gd.ok() || p.demo) return;
+  syncSt('저장 중…');
+  try { fileIds[p.id] = await gd.putJson(fileIds[p.id], 'proj-' + p.id + '.json', p, { dnType: 'proj', pid: p.id, updated: String(p.updated) }); syncSt('동기화됨', 'on'); }
+  catch (e) { syncSt('동기화 실패', 'bad'); updSync(); }
+}
+async function syncAll() {
+  if (!gd.ok() || syncing) { updSync(); return; } syncing = true; syncSt('동기화 중…');
+  try {
+    const files = (await gd.list()).filter(f => f.appProperties && f.appProperties.dnType === 'proj');
+    const locals = await db.all(), lmap = new Map(locals.map(p => [p.id, p])), seen = new Set();
+    for (const f of files) {
+      const pid = f.appProperties.pid, ru = +f.appProperties.updated || 0; fileIds[pid] = f.id; seen.add(pid);
+      const lp = lmap.get(pid);
+      if (!lp || ru > (lp.updated || 0)) { const rp = await gd.getJson(f.id); await db.put(rp); if (P && P.id === pid) P = rp; }
+      else if ((lp.updated || 0) > ru) await pushProject(lp);
+    }
+    for (const lp of locals) if (!lp.demo && !seen.has(lp.id)) await pushProject(lp);
+    syncSt('동기화됨', 'on');
+    if (view === 'home') renderHome(); if (view === 'proj') renderProj();
+  } catch (e) { syncSt('동기화 실패', 'bad'); }
+  syncing = false; updSync();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncAll(); });
+
+/* ---------------- 설정 화면 ---------------- */
+function alertSet(t) { $('authMsg').textContent = t; }
+function renderSet() {
+  $('gId').value = cfg.gClient;
+  $('gPill').textContent = !cfg.gClient ? '미설정' : gd.ok() ? '연결됨' : '연결 필요';
+  $('bGConnect').disabled = !cfg.gClient;
+  updSync();
+}
+$('bGSave').onclick = () => {
+  const v = $('gId').value.trim();
+  if (v && !/\.apps\.googleusercontent\.com$/.test(v)) { alertSet('Client ID는 ….apps.googleusercontent.com 으로 끝나야 합니다.'); return; }
+  cfg.gClient = v; saveCfg(); gd.client = null; gd.init(); renderSet(); alertSet(v ? '저장했습니다. 아래 "구글 계정 연결"을 누르세요.' : '');
+};
+$('bGConnect').onclick = () => gd.connect();
+$('bConnect').onclick = () => gd.connect();
+$('bCodeCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(cfg.gClient); alertSet('Client ID를 복사했습니다. 아이패드 설정 화면에 붙여넣으세요.'); }
+  catch { alertSet('Client ID: ' + cfg.gClient); }
+};
+$('bWhSave').onclick = async () => {
+  cfg.helper = $('wUrl').value.trim() || 'http://localhost:8765'; saveCfg(); $('whMsg').textContent = '확인 중…';
+  const ok = await checkHelper(); $('whPill').textContent = ok ? '연결됨' : '연결 안 됨';
+  $('whMsg').textContent = ok ? '연결됐습니다. 첫 화면에서 새 프로젝트를 만들 수 있습니다.' : '연결되지 않았습니다. PC에서 start.bat 창이 켜져 있는지, 브라우저가 "로컬 네트워크 접근"을 물으면 허용했는지 확인하세요.';
+};
+
+/* ---------------- 시작 ---------------- */
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+(async () => {
+  idb = await openDB();
+  history.replaceState({ v: 'home' }, '', '#home');
+  const waitG = () => new Promise(res => { let n = 0; const t = setInterval(() => { if ((window.google && google.accounts) || ++n > 50) { clearInterval(t); res(); } }, 100); });
+  renderHome(); renderSet(); waitG().then(() => { gd.init(); if (gd.ok()) syncAll(); else updSync(); });
+})();

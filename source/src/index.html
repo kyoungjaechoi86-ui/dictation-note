@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f63c9">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>받아쓰기 노트</title>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm study tool, pencil-and-notebook feel
+   IDEA: a ruled dictation exercise sheet beside a video screen
+   PICTURE: the video screen and the masked sentence on a ruled line
+   COLOUR and TYPE: paper white, graphite ink, ruling blue, star red; Noto Sans KR + JetBrains Mono
+   LAYOUT: home list, project sentence list, practice grid (video/toolbar/sentence | dictionary) */
+:root{color-scheme:light dark;--bg:light-dark(#f6f6f3,#121417);--paper:light-dark(#ffffff,#1c1f24);--ink:light-dark(#1d2026,#e9eaec);--mute:light-dark(#6b7078,#9aa0a8);--rule:light-dark(#d6e1f4,#2c3a55);--blue:light-dark(#2f63c9,#7fa6ee);--red:light-dark(#d23b2a,#ff7a68);--ok:light-dark(#1f8a4c,#5fd08f);--line:light-dark(#e3e4e0,#2c3036);--soft:light-dark(#eef3fd,#1f2a40)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px max(2vw,12px);border-bottom:1px solid var(--line);background:var(--paper)}
+.top .sp{flex:1}.top button{min-height:38px;font-size:14px}.sync{font-size:13px;color:var(--mute)}.sync.on{color:var(--ok)}.sync.bad{color:var(--red)}
+.top h1{font-size:20px;margin:0 8px 0 0;font-weight:800;cursor:pointer}
+.crumb{color:var(--mute);font-size:14px;cursor:pointer}
+.wrap{max-width:1100px;margin:0 auto;padding:clamp(16px,3vw,28px) max(3vw,14px) 60px}
+h2{font-size:clamp(22px,3vw,30px);line-height:1.15;margin:0 0 6px}
+.sub,.hint{color:var(--mute);font-size:14px;margin:4px 0 0}
+.card{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:clamp(14px,2.2vw,22px);margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+label.f{display:block;font-weight:600;font-size:14px;margin-bottom:6px}
+input[type=file]{width:100%;font-size:15px}
+input[type=text],input[type=password],input[type=number],textarea{font:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg);color:var(--ink);width:100%}
+textarea{min-height:80px;font:14px/1.4 "JetBrains Mono",monospace}
+button,select{font:inherit;font-size:15px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:0 14px;cursor:pointer}
+button.pri{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.opts{display:flex;flex-wrap:wrap;gap:12px 22px;margin-top:12px;font-size:14px;align-items:center}
+.msg{padding:10px 14px;border-radius:10px;background:light-dark(#fdecea,#3a1d1a);color:var(--red);font-size:14px;margin-top:10px}
+.hide{display:none!important}
+details.guide{margin-top:12px;border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:var(--bg);font-size:14px}
+details.guide summary{cursor:pointer;font-weight:600}
+details.guide ol{margin:8px 0 0;padding-left:20px}details.guide li{margin:4px 0}
+/* home */
+.plist{display:grid;gap:10px}
+.proj{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);cursor:pointer}
+.proj:hover{border-color:var(--blue)}
+.ico{width:52px;height:52px;border-radius:10px;background:#111;color:#fff;display:grid;place-items:center;font:700 11px "JetBrains Mono",monospace}
+.proj b{display:block;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proj small{color:var(--mute);font-size:13px}
+.pbar{height:5px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:6px}.pbar i{display:block;height:100%;background:var(--ok)}
+.empty{color:var(--mute);padding:20px;text-align:center;border:1px dashed var(--line);border-radius:12px}
+/* project */
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0 10px}
+.tabs button{min-height:38px;border-radius:19px;font-size:14px}
+.tabs button.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+#slist{list-style:none;margin:0;padding:0}
+#slist li{display:grid;grid-template-columns:48px minmax(0,1fr) 40px;gap:8px;align-items:center;padding:10px 6px;border-bottom:1px solid var(--line);cursor:pointer}
+#slist li:hover{background:var(--soft)}
+#slist .n{font:700 14px "JetBrains Mono",monospace;color:var(--mute);text-align:right}
+#slist .x{font:500 15px/1.5 "JetBrains Mono",monospace;color:var(--mute);word-break:break-word}
+#slist .x.ok{color:var(--ink);font-family:"Noto Sans KR",sans-serif}
+#slist li.fav .x,#slist li.fav .n{color:var(--red)}
+.star{min-height:40px;width:40px;padding:0;border:0;background:none;font-size:20px;color:var(--mute)}
+.star.on{color:var(--red)}
+/* practice */
+.pr{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;padding:14px max(1.5vw,10px);max-width:1600px;margin:0 auto}
+.lcol,.rcol{display:flex;flex-direction:column;gap:12px}
+.screen{position:relative;background:#000;border-radius:12px;aspect-ratio:16/9;max-height:56vh;width:100%;overflow:hidden;display:grid;place-items:center}
+.screen video{position:absolute;inset:0;width:100%;height:100%}
+.screen .fname{position:relative;color:#e8e8e8;font:600 clamp(15px,2vw,22px) "Noto Sans KR",sans-serif;text-align:center;padding:20px;word-break:break-all}
+.screen .fname small{display:block;color:#9a9a9a;font-size:13px;font-weight:400;margin-top:6px}
+.screen .relink{position:relative;color:#ddd;text-align:center;padding:20px;font-size:14px}
+.tool{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.tool .no{font:700 16px "JetBrains Mono",monospace;padding:0 8px;white-space:nowrap}
+.tool button,.tool select{min-height:42px;font-size:14px;padding:0 12px}
+.tool kbd{margin-left:6px}
+.tool .sp{flex:1}
+#bFav.on{color:var(--red);border-color:var(--red)}
+.sheet{position:relative;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:18px 18px 16px 58px}
+.sheet::before{content:"";position:absolute;left:42px;top:0;bottom:0;width:2px;background:var(--red);opacity:.5}
+#sent{font:500 clamp(20px,2.6vw,28px)/1.65 "JetBrains Mono",monospace;letter-spacing:.02em;word-break:break-word;min-height:1.65em;background:repeating-linear-gradient(transparent 0 calc(1.65em - 1px),var(--rule) calc(1.65em - 1px) 1.65em)}
+#sent .m{color:var(--mute)}#sent .cur{background:light-dark(#fff1c2,#4a3f12);border-radius:3px}
+#sent.done{font-family:"Noto Sans KR",sans-serif;font-weight:600;color:var(--ok)}
+#sent .w{cursor:pointer;border-radius:4px}#sent .w:hover{background:var(--soft)}
+#sent.shake{animation:sh .25s}@keyframes sh{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+@media(prefers-reduced-motion:reduce){#sent.shake{animation:none}}
+#ko{font-size:18px;margin-top:6px;color:var(--ink)}
+#ko:empty{display:none}
+#type{margin-top:12px;font:500 18px "JetBrains Mono",monospace;min-height:48px;border:2px solid var(--blue)}
+#type.bad{border-color:var(--red)}
+.meta{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:8px;align-items:center}
+.meta b{color:var(--ink);font-variant-numeric:tabular-nums}
+.meta button{font-size:13px;min-height:34px;padding:0 10px}
+kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--bg);color:var(--mute)}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column}
+.panel h3{font-size:15px;margin:0 0 8px}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:4px 2px}
+.bub{padding:8px 11px;border-radius:12px;font-size:14px;line-height:1.6;white-space:pre-wrap;word-break:break-word;max-width:94%}
+.bub.u{align-self:flex-end;background:var(--soft)}
+.bub.a{align-self:flex-start;background:var(--bg);border:1px solid var(--line)}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.quick button{min-height:34px;font-size:13px;padding:0 10px;border-radius:17px}
+#ask{display:flex;gap:6px;border:1px solid var(--line);border-radius:10px;padding:6px}
+#ask textarea{border:0;min-height:56px;height:56px;font:15px/1.4 "Noto Sans KR",sans-serif;resize:none;background:transparent}
+#ask button{flex:none;align-self:flex-end}
+#dict{min-height:240px;flex:1;position:sticky;top:12px}
+.dsearch{display:flex;gap:6px}.dsearch button{flex:none;white-space:nowrap}.dsearch input{min-height:42px}
+#dout{flex:1;overflow:auto;font-size:14px;line-height:1.6;white-space:pre-wrap;margin-top:8px}
+#dout .hw{font:700 20px "JetBrains Mono",monospace;white-space:normal}
+#dout a{color:var(--blue)}#dout a.dlink{color:#fff}
+.vocab{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+.vw{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:16px;padding-left:10px;font-size:14px}.vw a{color:var(--ink);text-decoration:none}.vw button{border:0;background:none;min-height:32px;padding:0 8px;color:var(--mute)}.dlink{display:inline-flex;align-items:center;min-height:36px;padding:0 12px;border-radius:10px;background:#03c75a;color:#fff;text-decoration:none;font-weight:600;font-size:14px}
+.vocab button.old{min-height:32px;font-size:13px;padding:0 10px;border-radius:16px}
+@media(max-width:1100px){.pr{grid-template-columns:minmax(0,1fr)}#dict{position:static;min-height:0}.screen{max-height:48vh}}
+@media(max-width:600px){.sheet{padding-left:40px}.sheet::before{left:28px}.proj{grid-template-columns:40px minmax(0,1fr) auto}.ico{width:40px;height:40px}}
+
+.prog{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--soft);font-size:14px}
+.prog .pbar{height:8px;margin-top:8px}
+.ok{color:var(--ok)}.bad{color:var(--red)}
+.set h3{font-size:17px;margin:0 0 4px}
+.set .row{margin-top:10px}
+.set label.f{margin-top:10px}
+.pill{display:inline-block;font-size:12px;padding:2px 8px;border-radius:10px;background:var(--soft);color:var(--mute);margin-left:6px}
+.notice{padding:12px 14px;border-radius:10px;background:var(--soft);font-size:14px;margin-top:10px}
+</style>
+</head>
+<body>
+<header class="top"><h1 id="goHome">받아쓰기 노트</h1><span class="crumb" id="crumb"></span><span class="sp"></span><span class="sync" id="syncSt">동기화 꺼짐</span><button id="bConnect" class="pri hide">구글 연결</button><button id="goSet">설정</button></header>
+
+<div id="vHome" class="wrap">
+  <h2>내 프로젝트</h2>
+  <p class="sub">영상·음성 파일 하나가 프로젝트 하나입니다. 구글 드라이브를 연결하면 PC와 아이패드가 같은 목록을 씁니다.</p>
+  <div id="setupNote" class="notice hide"></div>
+  <div class="plist" id="plist" style="margin:16px 0 26px"></div>
+  <section class="card" id="newCard">
+    <h2 style="font-size:20px">새 프로젝트 만들기</h2>
+    <p class="sub" id="helperSt">Whisper 도우미 확인 중…</p>
+    <div id="newForm">
+      <div style="margin-top:12px"><label class="f" for="fMedia">영상·음성 파일</label><input id="fMedia" type="file" accept="audio/*,video/*,.mp3,.mp4,.m4a,.wav,.webm,.mkv,.mov"></div>
+      <div class="opts"><label style="flex:1 1 240px">프로젝트 이름 <input type="text" id="pName" placeholder="비우면 파일 이름 사용"></label></div>
+      <div class="row" style="margin-top:14px"><button class="pri" id="bCreate">분석해서 만들기</button></div>
+      <details class="guide"><summary>자막 파일이 이미 있으면 (선택)</summary>
+        <p class="hint">SRT·VTT 자막이 있으면 음성인식 없이 바로 만들 수 있습니다. 위에서 영상·음성 파일도 함께 골라 주세요.</p>
+        <input id="fSub" type="file" accept=".srt,.vtt,text/vtt,text/plain" style="margin-top:8px">
+        <div class="row" style="margin-top:10px"><button id="bCreateSub">자막으로 만들기</button></div>
+      </details>
+    </div>
+    <div id="prog" class="prog hide"><div id="progMsg"></div><div class="pbar"><i id="progBar"></i></div></div>
+    <div id="err" class="msg hide"></div>
+    <div class="row" style="margin-top:14px"><button id="bDemo">예문 프로젝트로 체험하기</button></div>
+  </section>
+</div>
+
+<div id="vProj" class="wrap hide">
+  <h2 id="pTitle"></h2>
+  <p class="sub" id="pStat"></p>
+  <div class="row" style="margin-top:14px">
+    <button class="pri" id="bResume">이어서 하기</button>
+    <button id="bFavRun">즐겨찾기만 연습</button>
+    <button id="bDel" style="margin-left:auto">프로젝트 삭제</button>
+  </div>
+  <div id="projMsg" class="notice hide"></div>
+  <div class="tabs" id="tabs"><button data-f="all" class="on">전체</button><button data-f="fav">★ 즐겨찾기</button><button data-f="todo">미완료</button><button data-f="done">완료</button></div>
+  <div class="card" style="padding:6px 10px"><ul id="slist"></ul></div>
+</div>
+
+<div id="vPrac" class="pr hide">
+  <div class="lcol">
+    <div class="screen" id="screen"><video id="media" playsinline></video><div class="fname hide" id="fname"></div><div class="relink hide" id="relink"><span id="relinkMsg"></span><br><br><input type="file" id="fRelink" accept="audio/*,video/*"></div></div>
+    <div class="tool">
+      <span class="no" id="no">00</span>
+      <button id="bFav" title="즐겨찾기 (Home)"><span>☆ 즐겨찾기</span><kbd>Home</kbd></button>
+      <button id="bPlay" class="pri">▶ 다시 재생<kbd>Space</kbd></button>
+      <select id="speed" aria-label="재생 속도"><option value="0.6">속도 0.6</option><option value="0.75">속도 0.75</option><option value="0.9">속도 0.9</option><option value="1" selected>속도 1.0</option><option value="1.25">속도 1.25</option></select>
+      <button id="bPrev">◀ 이전<kbd>PgUp</kbd></button>
+      <button id="bNext">다음 ▶<kbd>PgDn</kbd></button>
+      <span class="sp"></span>
+      <button id="bList">문장 목록</button>
+    </div>
+    <div class="sheet">
+      <div id="sent" aria-live="polite"></div>
+      <input id="type" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" placeholder="여기를 누르고 들리는 대로 입력 (띄어쓰기·부호·대소문자 생략)" aria-label="받아쓰기 입력">
+      <div class="meta">
+        <span>틀린 입력 <b id="miss">0</b></span><span>완료 <b id="doneN">0</b></span><span id="tm"></span>
+        <button id="bHint">한 글자 힌트 <kbd>Tab</kbd></button><button id="bWord">한 단어</button><button id="bShow">정답 보기</button>
+        <label>싱크 보정 <input type="number" id="oOffset" step="0.1" style="width:72px;min-height:34px;padding:2px 6px"> 초</label>
+        <label><input type="checkbox" id="oAuto"> 다 맞히면 자동 다음</label>
+      </div>
+    </div>
+  </div>
+  <div class="rcol">
+    <section class="panel" id="dict">
+      <h3>영어 단어장</h3><p class="hint" style="margin:0 0 8px">문장을 다 맞힌 뒤 단어를 누르거나 직접 검색하면 네이버 영어사전으로 바로 갈 수 있습니다.</p>
+      <form class="dsearch" id="dform"><input type="text" id="dq" placeholder="단어 검색" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="단어 검색"><button>찾기</button></form>
+      <div id="dout"></div>
+      <div class="vocab" id="vocab"></div>
+    </section>
+  </div>
+</div>
+
+<div id="vSet" class="wrap set hide">
+  <h2>설정</h2>
+  <p class="sub">설정은 이 기기에 저장됩니다. 아이패드에서는 PC에서 복사한 Client ID를 붙여넣고 같은 구글 계정으로 연결하면 됩니다.</p>
+
+  <section class="card">
+    <h3>1. 동기화 (구글 드라이브)<span class="pill" id="gPill">미설정</span></h3>
+    <p class="hint">PC와 아이패드가 같은 프로젝트·진도·영상을 쓰게 합니다. 내 구글 드라이브의 "받아쓰기 노트" 폴더에 저장되며, 이 앱은 자기가 만든 파일 외에는 볼 수 없습니다.</p>
+    <label class="f" for="gId">OAuth Client ID</label><input type="text" id="gId" placeholder="123456-abc….apps.googleusercontent.com" autocapitalize="off" spellcheck="false">
+    <div class="row"><button id="bGSave">저장</button><button class="pri" id="bGConnect">구글 계정 연결</button><button id="bCodeCopy">Client ID 복사 (아이패드용)</button></div>
+    <p class="hint" id="authMsg"></p>
+  </section>
+
+  <section class="card">
+    <h3>2. Whisper 도우미 (윈도우 PC 전용)<span class="pill" id="whPill">확인 전</span></h3>
+    <p class="hint">새 프로젝트를 분석하는 프로그램입니다. PC에서 start.bat을 실행해 둔 상태에서만 새 프로젝트를 만들 수 있습니다.</p>
+    <label class="f" for="wUrl">주소</label><input type="text" id="wUrl" value="http://localhost:8765" autocapitalize="off" spellcheck="false">
+    <div class="row"><button class="pri" id="bWhSave">저장하고 확인</button></div>
+    <p class="hint" id="whMsg"></p>
+  </section>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
