@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("DICT_PORT", "8765"))
 MODEL = os.environ.get("DICT_MODEL", "small.en")   # 더 정확: medium.en (느림), 더 빠름: base.en
 QUALITY = os.environ.get("DICT_QUALITY", "28")         # 영상 화질: 낮을수록 선명하고 큼 (23~32)
-VERSION = "1.1"
+VERSION = "1.2"
 
 jobs = {}
 jobs_lock = threading.Lock()
@@ -51,16 +51,28 @@ def ffmpeg_exe():
 
 
 def probe(path):
-    """길이(초)와 영상 트랙 여부"""
-    import av
-    with av.open(path) as c:
-        dur = (c.duration or 0) / 1_000_000
-        has_video = any(s.type == "video" and getattr(s, "frames", 1) != 1 for s in c.streams)
-        if not dur:
-            for s in c.streams:
-                if s.duration and s.time_base:
-                    dur = max(dur, float(s.duration * s.time_base))
+    """길이(초)와 영상 트랙 여부 (ffmpeg 정보 출력으로 확인)"""
+    r = subprocess.run([ffmpeg_exe(), "-hide_banner", "-i", path], capture_output=True)
+    info = r.stderr.decode("utf-8", "ignore")
+    dur = 0.0
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", info)
+    if m:
+        dur = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    has_video = any("attached pic" not in ln for ln in re.findall(r"Stream #.*Video:.*", info))
+    if not re.search(r"Stream #.*Audio:", info):
+        raise RuntimeError("파일에서 소리 트랙을 찾지 못했습니다.")
     return dur, has_video
+
+
+def load_audio(path):
+    """ffmpeg로 16kHz 모노 음성을 바로 읽어 numpy 배열로 (PyAV 버전 문제 회피)"""
+    import numpy as np
+    cmd = [ffmpeg_exe(), "-nostdin", "-hide_banner", "-loglevel", "error", "-i", path,
+           "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"]
+    r = subprocess.run(cmd, capture_output=True)
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError("음성 추출 실패: " + r.stderr.decode("utf-8", "ignore")[-300:])
+    return np.frombuffer(r.stdout, np.int16).astype(np.float32) / 32768.0
 
 
 def build_sentences(words):
@@ -121,7 +133,13 @@ def run_job(job, src):
             job["duration"] = dur
             model = get_model(job)
             set_job(job, stage="transcribe", msg="음성인식 중", pct=0)
-            segs, info = model.transcribe(src, language="en", word_timestamps=True, vad_filter=True,
+            set_job(job, stage="transcribe", msg="음성 추출 중", pct=0)
+            audio = load_audio(src)
+            if not dur:
+                dur = len(audio) / 16000
+                job["duration"] = dur
+            set_job(job, stage="transcribe", msg="음성인식 중", pct=0)
+            segs, info = model.transcribe(audio, language="en", word_timestamps=True, vad_filter=True,
                                           condition_on_previous_text=False)
             words = []
             for seg in segs:
