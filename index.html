@@ -88,13 +88,13 @@ details.guide ol{margin:8px 0 0;padding-left:20px}details.guide li{margin:4px 0}
 #sent{font:500 clamp(20px,2.6vw,28px)/1.65 "JetBrains Mono",monospace;letter-spacing:.02em;word-break:break-word;min-height:1.65em;background:repeating-linear-gradient(transparent 0 calc(1.65em - 1px),var(--rule) calc(1.65em - 1px) 1.65em)}
 #sent .m{color:var(--mute)}#sent .cur{background:light-dark(#fff1c2,#4a3f12);border-radius:3px}
 #sent.done{font-family:"Noto Sans KR",sans-serif;font-weight:600;color:var(--ok)}
-#sent .w{cursor:pointer;border-radius:4px}#sent .w:hover{background:var(--soft)}
+
 #sent.shake{animation:sh .25s}@keyframes sh{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 @media(prefers-reduced-motion:reduce){#sent.shake{animation:none}}
 #ko{font-size:18px;margin-top:6px;color:var(--ink)}
 #ko:empty{display:none}
-.sbox{position:relative;cursor:text}
-#type{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;margin:0;font-size:16px;color:transparent;background:transparent;caret-color:transparent;cursor:text}
+.sbox{position:relative;cursor:default}
+#type{position:absolute;inset:0;width:100%;height:100%;opacity:0;border:0;padding:0;margin:0;font-size:16px;color:transparent;background:transparent;caret-color:transparent;cursor:default}
 .sheet.fin #type{pointer-events:none}
 .sheet:focus-within{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 25%,transparent)}
 .thint{margin:6px 0 0;font-size:13px;color:var(--mute)}.sheet:focus-within .thint{visibility:hidden}
@@ -114,7 +114,8 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
 #ask{display:flex;gap:6px;border:1px solid var(--line);border-radius:10px;padding:6px}
 #ask textarea{border:0;min-height:56px;height:56px;font:15px/1.4 "Noto Sans KR",sans-serif;resize:none;background:transparent}
 #ask button{flex:none;align-self:flex-end}
-#dict{min-height:240px;flex:1;position:sticky;top:12px}
+#dict{min-height:240px;flex:1;position:sticky;top:12px;display:flex;flex-direction:column}
+.memo{width:100%;flex:1;min-height:320px;resize:vertical;font:15px/1.6 "Noto Sans KR",sans-serif;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);box-sizing:border-box}
 .dsearch{display:flex;gap:6px}.dsearch button{flex:none;white-space:nowrap}.dsearch input{min-height:42px}
 #dout{flex:1;overflow:auto;font-size:14px;line-height:1.6;white-space:pre-wrap;margin-top:8px}
 #dout .hw{font:700 20px "JetBrains Mono",monospace;white-space:normal}
@@ -172,8 +173,9 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
     <button id="bDel" style="margin-left:auto">프로젝트 삭제</button>
   </div>
   <div id="projMsg" class="notice hide"></div>
-  <div class="tabs" id="tabs"><button data-f="all" class="on">전체</button><button data-f="fav">★ 즐겨찾기</button><button data-f="todo">미완료</button><button data-f="done">완료</button></div>
-  <div class="card" style="padding:6px 10px"><ul id="slist"></ul></div>
+  <div class="tabs" id="tabs"><button data-f="all" class="on">전체</button><button data-f="fav">★ 즐겨찾기</button><button data-f="todo">미완료</button><button data-f="done">완료</button><button data-f="memo">📝 메모</button></div>
+  <div class="card" id="slistCard" style="padding:6px 10px"><ul id="slist"></ul></div>
+  <div class="card hide" id="pmemoCard"><textarea id="pmemo" class="memo" style="min-height:55vh" placeholder="학습하면서 필요한 내용을 자유롭게 적으세요." spellcheck="false"></textarea><p class="hint" id="pmemoSt" style="margin:6px 0 0"></p></div>
 </div>
 
 <div id="vPrac" class="pr hide">
@@ -183,7 +185,7 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
       <span class="no" id="no">00</span>
       <button id="bFav" title="즐겨찾기 (Home)"><span>☆ 즐겨찾기</span><kbd>Home</kbd></button>
       <button id="bPlay" class="pri">▶ 다시 재생<kbd>Enter</kbd></button>
-      <select id="speed" aria-label="재생 속도"><option value="0.6">속도 0.6</option><option value="0.75">속도 0.75</option><option value="0.9">속도 0.9</option><option value="1" selected>속도 1.0</option><option value="1.25">속도 1.25</option></select>
+      <select id="speed" aria-label="재생 속도"><option value="0.5">속도 0.50</option><option value="0.55">속도 0.55</option><option value="0.6">속도 0.60</option><option value="0.65">속도 0.65</option><option value="0.7">속도 0.70</option><option value="0.75">속도 0.75</option><option value="0.8">속도 0.80</option><option value="0.85">속도 0.85</option><option value="0.9">속도 0.90</option><option value="0.95">속도 0.95</option><option value="1" selected>속도 1.00</option></select>
       <button id="bPrev">◀ 이전<kbd>PgUp</kbd></button>
       <button id="bNext">다음 ▶<kbd>PgDn</kbd></button>
       <span class="sp"></span>
@@ -204,10 +206,9 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
   </div>
   <div class="rcol">
     <section class="panel" id="dict">
-      <h3>영어 단어장</h3><p class="hint" style="margin:0 0 8px">문장을 다 맞힌 뒤 단어를 누르거나 직접 검색하면 네이버 영어사전으로 바로 갈 수 있습니다.</p>
-      <form class="dsearch" id="dform"><input type="text" id="dq" placeholder="단어 검색" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="단어 검색"><button>찾기</button></form>
-      <div id="dout"></div>
-      <div class="vocab" id="vocab"></div>
+      <h3>메모</h3><p class="hint" style="margin:0 0 8px">이 프로젝트 전체에 쌓이는 메모입니다. 자동 저장·동기화됩니다.</p>
+      <textarea id="memo" class="memo" placeholder="학습하면서 필요한 내용을 자유롭게 적으세요." spellcheck="false"></textarea>
+      <p class="hint" id="memoSt" style="margin:6px 0 0"></p>
     </section>
   </div>
 </div>

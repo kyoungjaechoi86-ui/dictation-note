@@ -63,7 +63,7 @@ const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).s
 /* ---------------- 상태 ---------------- */
 let P = null, mediaUrl = null, mediaFor = null, nav = [], ni = 0, pos = 0, stopAt = null, raf = 0, filter = 'all', view = 'home', saveT = 0, busyWork = false;
 const media = $('media');
-$('speed').value = cfg.speed; $('oAuto').checked = !!cfg.auto;
+$('speed').value = String(Math.min(1, Math.max(0.5, Math.round((+cfg.speed || 1) * 20) / 20))); $('oAuto').checked = !!cfg.auto;
 const cur = () => nav[ni];
 
 function touch(p) { p.updated = Date.now(); }
@@ -217,6 +217,8 @@ function renderProj() {
   if (P.uploadErr) msgs.push('아이패드용 파일: ' + P.uploadErr);
   $('projMsg').textContent = msgs.join(' '); $('projMsg').classList.toggle('hide', !msgs.length);
   [...$('tabs').children].forEach(b => b.classList.toggle('on', b.dataset.f === filter));
+  const memoTab = filter === 'memo'; $('slistCard').classList.toggle('hide', memoTab); $('pmemoCard').classList.toggle('hide', !memoTab);
+  if (memoTab) { renderMemo(); return; }
   const rows = P.cues.map((c, i) => passF(filter, i) ? '<li data-i="' + i + '" class="' + (P.fav[i] ? 'fav' : '') + '"><span class="n">' + String(i + 1).padStart(2, '0') + '</span><span class="x' + (P.done[i] ? ' ok' : '') + '">' + esc(P.done[i] ? c.text : mask(c.text)) + '</span><button class="star' + (P.fav[i] ? ' on' : '') + '" data-s="' + i + '" aria-label="즐겨찾기">' + (P.fav[i] ? '★' : '☆') + '</button></li>' : '').join('');
   $('slist').innerHTML = rows || '<li style="cursor:default;display:block;color:var(--mute);padding:20px">해당하는 문장이 없습니다.</li>';
 }
@@ -282,7 +284,8 @@ async function practice(i, f) {
   nav = P.cues.map((c, k) => k).filter(k => passF(f || 'all', k));
   if (!nav.includes(i)) nav = P.cues.map((c, k) => k);
   ni = Math.max(0, nav.indexOf(i)); $('oOffset').value = P.offset || 0;
-  show('prac'); renderVocab(); go(ni, false); $('type').focus(); await loadMedia();
+  show('prac'); renderMemo(); go(ni, false); $('type').focus(); await loadMedia();
+  if (P && view === 'prac') playWhenReady();
 }
 async function loadMedia() {
   const p = P;
@@ -313,10 +316,10 @@ async function loadMedia() {
 $('fRelink').onchange = async () => {
   const f = $('fRelink').files[0]; if (!f) return;
   await db.putMedia(P.id, f).catch(() => {});
-  if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(f); mediaFor = P.id; media.src = mediaUrl; loadMedia();
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(f); mediaFor = P.id; media.src = mediaUrl; pendingPlay = true; loadMedia();
 };
 
-function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playCur(); }
+function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playWhenReady(); }
 const tot = () => letters(P.cues[cur()].text).length;
 function render() {
   const i = cur(), c = P.cues[i], done = pos >= tot();
@@ -324,7 +327,7 @@ function render() {
   $('bFav').classList.toggle('on', !!P.fav[i]); $('bFav').firstChild.textContent = P.fav[i] ? '★ 즐겨찾기' : '☆ 즐겨찾기';
   const s = $('sent'); s.classList.toggle('done', done);
   if (done) {
-    s.innerHTML = c.text.split(/(\s+)/).map(w => /[A-Za-z]/.test(w) ? '<span class="w" data-w="' + esc(w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9']+$/g, '')) + '">' + esc(w) + '</span>' : esc(w)).join('');
+    s.textContent = c.text;
   } else {
     let n = 0, h = '';
     for (const ch of c.text) { if (!isA(ch)) { h += esc(ch); continue; } h += n < pos ? esc(ch) : '<span class="m' + (n === pos ? ' cur' : '') + '">*</span>'; n++; }
@@ -334,6 +337,12 @@ function render() {
   $('tm').textContent = P.demo ? '' : fmt(c.s) + ' – ' + fmt(c.e);
   $('bPrev').disabled = ni === 0; $('bNext').disabled = ni === nav.length - 1;
 }
+let pendingPlay = false;
+function playWhenReady() {
+  if (P.demo || (mediaUrl && mediaFor === P.id && media.readyState >= 1)) { pendingPlay = false; return playCur(); }
+  pendingPlay = true;
+}
+media.addEventListener('loadedmetadata', () => { if (pendingPlay && view === 'prac' && P && mediaFor === P.id) { pendingPlay = false; playCur(); } });
 function playCur() {
   const c = P.cues[cur()], rate = +$('speed').value;
   if (P.demo) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(c.text); u.lang = 'en-US'; u.rate = rate; speechSynthesis.speak(u); } catch {} return; }
@@ -427,20 +436,16 @@ $('oAuto').onchange = () => { cfg.auto = $('oAuto').checked; saveCfg(); };
 $('oOffset').onchange = () => { P.offset = +$('oOffset').value || 0; persist(); };
 
 /* ---------------- 단어장 (네이버 사전 링크, 무료) ---------------- */
-const naver = w => 'https://en.dict.naver.com/#/search?query=' + encodeURIComponent(w);
-function lookup(w) {
-  w = w.trim().replace(/[^A-Za-z0-9' -]/g, ''); if (!w) return; $('dq').value = w;
-  const saved = P && (P.vocab || []).includes(w);
-  $('dout').innerHTML = '<div class="hw">' + esc(w) + '</div><div class="row" style="gap:8px;margin:6px 0"><a class="dlink" href="' + esc(naver(w)) + '" target="_blank" rel="noopener">네이버 영어사전에서 뜻 보기 ↗</a><button id="bSave" style="min-height:36px;font-size:13px">' + (saved ? '저장됨' : '단어장에 저장') + '</button></div>';
-  $('bSave').onclick = () => { P.vocab = P.vocab || []; if (!P.vocab.includes(w)) { P.vocab.unshift(w); persist(); renderVocab(); } $('bSave').textContent = '저장됨'; };
+/* 프로젝트 메모 (문장 이동과 무관하게 누적, 프로젝트와 함께 동기화) */
+let memoT = 0;
+function bindMemo(id, st) {
+  $(id).addEventListener('input', () => {
+    if (!P) return; P.memo = $(id).value; $(st).textContent = '저장 중…';
+    clearTimeout(memoT); memoT = setTimeout(() => { persist(); $(st).textContent = '저장됨'; }, 600);
+  });
 }
-$('sent').onclick = e => { const w = e.target.closest('.w'); if (w) lookup(w.dataset.w); };
-$('dform').addEventListener('submit', e => { e.preventDefault(); lookup($('dq').value); });
-function renderVocab() {
-  const v = (P && P.vocab) || [];
-  $('vocab').innerHTML = v.length ? v.map(w => '<span class="vw"><a href="' + esc(naver(w)) + '" target="_blank" rel="noopener">' + esc(w) + '</a><button data-x="' + esc(w) + '" aria-label="삭제">×</button></span>').join('') : '<span class="hint" style="margin:0">저장한 단어가 여기에 모입니다. 단어를 누르면 네이버 사전이 열립니다.</span>';
-}
-$('vocab').onclick = e => { const b = e.target.closest('button[data-x]'); if (b) { P.vocab = P.vocab.filter(x => x !== b.dataset.x); persist(); renderVocab(); } };
+bindMemo('memo', 'memoSt'); bindMemo('pmemo', 'pmemoSt');
+function renderMemo() { const v = (P && P.memo) || ''; if (document.activeElement !== $('memo')) $('memo').value = v; if (document.activeElement !== $('pmemo')) $('pmemo').value = v; $('memoSt').textContent = ''; $('pmemoSt').textContent = ''; }
 
 /* ---------------- 동기화 (구글 드라이브, drive.file 권한: 이 앱이 만든 파일만 접근) ---------------- */
 const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
