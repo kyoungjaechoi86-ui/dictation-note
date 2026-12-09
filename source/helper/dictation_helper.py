@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("DICT_PORT", "8765"))
 MODEL = os.environ.get("DICT_MODEL", "small.en")   # 더 정확: medium.en (느림), 더 빠름: base.en
 QUALITY = os.environ.get("DICT_QUALITY", "28")         # 영상 화질: 낮을수록 선명하고 큼 (23~32)
-VERSION = "1.3"
+VERSION = "1.4"
 
 jobs = {}
 jobs_lock = threading.Lock()
@@ -94,7 +94,7 @@ def build_sentences(words):
         text = re.sub(r"\s+", " ", "".join(w["word"] for w in ws)).strip()
         if re.search(r"[A-Za-z0-9]", text):
             res.append({"s": round(ws[0]["start"], 2), "e": round(ws[-1]["end"], 2), "text": text})
-    return merge_short(res)
+    return res   # 짧은 조각 자동 합치기는 사용하지 않음 (사용자 요청)
 
 
 def _wc(t):

@@ -252,31 +252,6 @@ function regroup(p, groups) { // groups: [[원래 번호들]]
   });
   p.cues = cues; p.done = done; p.fav = fav; p.idx = idx; p.ko = {};
 }
-function shortGroups(cues, maxW = 2, gap = 1.2) {
-  const g = []; let curG = null;
-  cues.forEach((c, i) => {
-    if (curG) {
-      const last = cues[curG[curG.length - 1]];
-      const short = curG.reduce((n, k) => n + wc(cues[k].text), 0) <= maxW;
-      if (short && c.s - last.e <= gap && !(c.s === 0 && c.e === 0)) { curG.push(i); return; }
-      g.push(curG);
-    }
-    curG = [i];
-  });
-  if (curG) g.push(curG);
-  // 끝에 남은 짧은 조각은 가까우면 앞 문장에 붙임
-  for (let k = g.length - 1; k > 0; k--) {
-    const a = g[k - 1], b = g[k];
-    if (b.reduce((n, i) => n + wc(cues[i].text), 0) <= maxW && cues[b[0]].s - cues[a[a.length - 1]].e <= gap) { g[k - 1] = a.concat(b); g.splice(k, 1); }
-  }
-  return g;
-}
-$('bShort').onclick = () => {
-  const before = P.cues.length, g = shortGroups(P.cues);
-  if (g.length === before) { $('projMsg').textContent = '합칠 짧은 조각이 없습니다.'; $('projMsg').classList.remove('hide'); return; }
-  regroup(P, g); persist(); renderProj();
-  $('projMsg').textContent = '짧은 조각을 합쳐 ' + before + '문장 → ' + P.cues.length + '문장이 되었습니다. 잘못 합쳐진 곳은 연습 화면의 ✂ 나누기로 되돌릴 수 있습니다.'; $('projMsg').classList.remove('hide');
-};
 function toggleFav(i) { if (P.fav[i]) delete P.fav[i]; else P.fav[i] = true; persist(); }
 
 /* ---------------- 3. 연습 화면 ---------------- */
