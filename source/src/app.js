@@ -359,7 +359,22 @@ function hint() { if (pos < tot()) { pos++; miss++; render(); if (pos >= tot()) 
 function word() { const t = P.cues[cur()].text; let n = 0, st = false; for (const ch of t) { if (!isA(ch)) { if (st && ch === ' ') break; continue; } if (n >= pos) { st = true; pos++; } n++; } miss++; render(); if (pos >= tot()) complete(); }
 function favKey() { toggleFav(cur()); render(); }
 
-$('type').addEventListener('input', () => { const v = $('type').value; $('type').value = ''; for (const ch of v) { if (ch === ' ') playCur(); else if (isA(ch)) typeChar(ch); } });
+/* 한글 입력 상태여도 동작하도록: 물리 키 위치(e.code)로 영문자를 읽음 */
+const codeChar = e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  let m = /^Key([A-Z])$/.exec(e.code || ''); if (m) return m[1].toLowerCase();
+  m = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || ''); if (m && !e.shiftKey) return m[1];
+  return null;
+};
+let hanWarn = 0;
+const clearType = () => { $('type').value = ''; };
+$('type').addEventListener('compositionend', () => setTimeout(clearType, 0));
+$('type').addEventListener('input', e => {
+  const v = $('type').value;
+  if (/[\u3131-\uD7A3]/.test(v) && Date.now() - hanWarn > 4000) { hanWarn = Date.now(); $('tm').textContent = '한글 입력 상태입니다. 한/영 키로 영어로 바꾸면 더 정확합니다.'; }
+  if (e.isComposing) return;
+  clearType(); for (const ch of v) { if (ch === ' ') playCur(); else if (isA(ch)) typeChar(ch); }
+});
 function keys(e) {
   const k = e.key;
   if (k === ' ') { e.preventDefault(); playCur(); }
@@ -371,11 +386,17 @@ function keys(e) {
   else return false;
   return true;
 }
-$('type').addEventListener('keydown', e => { if (!e.isComposing) keys(e); });
+$('type').addEventListener('keydown', e => {
+  if (e.key === 'Process' && e.code === 'Space') { e.preventDefault(); playCur(); return; }
+  if (keys(e)) return;
+  const ch = codeChar(e);
+  if (ch) { e.preventDefault(); typeChar(ch); }
+});
 document.addEventListener('keydown', e => {
   if (view !== 'prac' || e.target === $('type') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (keys(e)) { $('type').focus(); return; }
-  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $('type').focus(); if (isA(e.key)) typeChar(e.key); }
+  const ch = codeChar(e) || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey ? e.key : null);
+  if (ch) { e.preventDefault(); $('type').focus(); if (isA(ch)) typeChar(ch); }
 });
 const rf = f => () => { f(); $('type').focus(); };
 $('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(playCur); $('bFav').onclick = rf(favKey);
