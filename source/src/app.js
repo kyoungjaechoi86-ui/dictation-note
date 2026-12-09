@@ -61,7 +61,7 @@ const fmt = t => { t = Math.max(0, t); return Math.floor(t / 60) + ':' + (t % 60
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------------- 상태 ---------------- */
-let P = null, mediaUrl = null, mediaFor = null, nav = [], ni = 0, pos = 0, miss = 0, stopAt = null, raf = 0, filter = 'all', view = 'home', saveT = 0, busyWork = false;
+let P = null, mediaUrl = null, mediaFor = null, nav = [], ni = 0, pos = 0, stopAt = null, raf = 0, filter = 'all', view = 'home', saveT = 0, busyWork = false;
 const media = $('media');
 $('speed').value = cfg.speed; $('oAuto').checked = !!cfg.auto;
 const cur = () => nav[ni];
@@ -316,7 +316,7 @@ $('fRelink').onchange = async () => {
   if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(f); mediaFor = P.id; media.src = mediaUrl; loadMedia();
 };
 
-function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; miss = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playCur(); }
+function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playCur(); }
 const tot = () => letters(P.cues[cur()].text).length;
 function render() {
   const i = cur(), c = P.cues[i], done = pos >= tot();
@@ -330,7 +330,7 @@ function render() {
     for (const ch of c.text) { if (!isA(ch)) { h += esc(ch); continue; } h += n < pos ? esc(ch) : '<span class="m' + (n === pos ? ' cur' : '') + '">*</span>'; n++; }
     s.innerHTML = h;
   }
-  $('miss').textContent = miss; $('doneN').textContent = Object.keys(P.done).length + ' / ' + P.cues.length;
+  $('sent').closest('.sheet').classList.toggle('fin', done); $('doneN').textContent = Object.keys(P.done).length + ' / ' + P.cues.length;
   $('tm').textContent = P.demo ? '' : fmt(c.s) + ' – ' + fmt(c.e);
   $('bPrev').disabled = ni === 0; $('bNext').disabled = ni === nav.length - 1;
 }
@@ -351,12 +351,12 @@ function typeChar(ch) {
   if (pos >= tot()) return;
   if (norm(ch) === letters(P.cues[cur()].text)[pos]) { pos++; render(); if (pos >= tot()) complete(); }
   else {
-    miss++; $('miss').textContent = miss; const s = $('sent'); s.classList.remove('shake'); void s.offsetWidth; s.classList.add('shake');
-    $('type').classList.add('bad'); setTimeout(() => $('type').classList.remove('bad'), 250);
+    const s = $('sent'); s.classList.remove('shake'); void s.offsetWidth; s.classList.add('shake');
+    s.classList.add('wrong'); setTimeout(() => s.classList.remove('wrong'), 250);
   }
 }
-function hint() { if (pos < tot()) { pos++; miss++; render(); if (pos >= tot()) complete(); } }
-function word() { const t = P.cues[cur()].text; let n = 0, st = false; for (const ch of t) { if (!isA(ch)) { if (st && ch === ' ') break; continue; } if (n >= pos) { st = true; pos++; } n++; } miss++; render(); if (pos >= tot()) complete(); }
+function hint() { if (pos < tot()) { pos++; render(); if (pos >= tot()) complete(); } }
+function word() { const t = P.cues[cur()].text; let n = 0, st = false; for (const ch of t) { if (!isA(ch)) { if (st && ch === ' ') break; continue; } if (n >= pos) { st = true; pos++; } n++; } render(); if (pos >= tot()) complete(); }
 function favKey() { toggleFav(cur()); render(); }
 
 /* 한글 입력 상태여도 동작하도록: 물리 키 위치(e.code)로 영문자를 읽음 */
@@ -373,12 +373,13 @@ $('type').addEventListener('input', e => {
   const v = $('type').value;
   if (/[\u3131-\uD7A3]/.test(v) && Date.now() - hanWarn > 4000) { hanWarn = Date.now(); $('tm').textContent = '한글 입력 상태입니다. 한/영 키로 영어로 바꾸면 더 정확합니다.'; }
   if (e.isComposing) return;
-  clearType(); for (const ch of v) { if (ch === ' ') playCur(); else if (isA(ch)) typeChar(ch); }
+  clearType(); for (const ch of v) { if (isA(ch)) typeChar(ch); }
 });
 function keys(e) {
   const k = e.key;
-  if (k === ' ') { e.preventDefault(); playCur(); }
-  else if (k === 'PageDown' || k === 'Enter') { e.preventDefault(); go(ni + 1); }
+  if (k === ' ') { e.preventDefault(); }
+  else if (k === 'Enter') { e.preventDefault(); playCur(); }
+  else if (k === 'PageDown') { e.preventDefault(); go(ni + 1); }
   else if (k === 'PageUp') { e.preventDefault(); go(ni - 1); }
   else if (k === 'Home') { e.preventDefault(); favKey(); }
   else if (k === 'Tab') { e.preventDefault(); hint(); }
@@ -387,7 +388,8 @@ function keys(e) {
   return true;
 }
 $('type').addEventListener('keydown', e => {
-  if (e.key === 'Process' && e.code === 'Space') { e.preventDefault(); playCur(); return; }
+  if (e.key === 'Process' && e.code === 'Space') { e.preventDefault(); return; }
+  if (e.key === 'Process' && e.code === 'Enter') { e.preventDefault(); playCur(); return; }
   if (keys(e)) return;
   const ch = codeChar(e);
   if (ch) { e.preventDefault(); typeChar(ch); }
@@ -400,7 +402,7 @@ document.addEventListener('keydown', e => {
 });
 const rf = f => () => { f(); $('type').focus(); };
 $('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(playCur); $('bFav').onclick = rf(favKey);
-$('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = tot(); miss++; render(); });
+$('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = tot(); render(); });
 function reNav(i) { nav = P.cues.map((c, k) => k); ni = Math.max(0, Math.min(i, nav.length - 1)); }
 $('bJoin').onclick = () => {
   const i = cur(); if (i >= P.cues.length - 1) return;
