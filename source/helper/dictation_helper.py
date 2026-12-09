@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("DICT_PORT", "8765"))
 MODEL = os.environ.get("DICT_MODEL", "small.en")   # 더 정확: medium.en (느림), 더 빠름: base.en
 QUALITY = os.environ.get("DICT_QUALITY", "28")         # 영상 화질: 낮을수록 선명하고 큼 (23~32)
-VERSION = "1.2"
+VERSION = "1.3"
 
 jobs = {}
 jobs_lock = threading.Lock()
@@ -94,7 +94,29 @@ def build_sentences(words):
         text = re.sub(r"\s+", " ", "".join(w["word"] for w in ws)).strip()
         if re.search(r"[A-Za-z0-9]", text):
             res.append({"s": round(ws[0]["start"], 2), "e": round(ws[-1]["end"], 2), "text": text})
-    return res
+    return merge_short(res)
+
+
+def _wc(t):
+    return len(re.findall(r"[A-Za-z0-9']+", t))
+
+
+def merge_short(res, max_words=2, gap=1.2):
+    """'Oh.' 'God.' 같은 2단어 이하 조각을 1.2초 이내의 뒤(없으면 앞) 문장과 합침"""
+    groups = []
+    for c in res:
+        if groups:
+            g = groups[-1]
+            if sum(_wc(x["text"]) for x in g) <= max_words and c["s"] - g[-1]["e"] <= gap:
+                g.append(c); continue
+        groups.append([c])
+    k = len(groups) - 1
+    while k > 0:
+        a, b = groups[k - 1], groups[k]
+        if sum(_wc(x["text"]) for x in b) <= max_words and b[0]["s"] - a[-1]["e"] <= gap:
+            groups[k - 1] = a + b; del groups[k]
+        k -= 1
+    return [{"s": g[0]["s"], "e": g[-1]["e"], "text": " ".join(x["text"] for x in g)} for g in groups]
 
 
 def compress(src, dur, has_video, job):

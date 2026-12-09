@@ -236,6 +236,45 @@ $('bDel').onclick = async () => {
   if (gd.ok() && p.mediaFileId) gd.del(p.mediaFileId).catch(() => {});
   if (mediaFor === p.id) mediaFor = null; P = null; renderHome(); show('home');
 };
+/* 문장 합치기·나누기: 완료/즐겨찾기/현재 위치 번호를 함께 옮김 */
+const wc = t => (t.match(/[A-Za-z0-9']+/g) || []).length;
+function regroup(p, groups) { // groups: [[원래 번호들]]
+  const cues = [], done = {}, fav = {}; let idx = 0;
+  groups.forEach(g => {
+    const cs = g.map(i => p.cues[i]);
+    const k = cues.length;
+    cues.push({ s: cs[0].s, e: cs[cs.length - 1].e, text: cs.map(c => c.text).join(' ') });
+    if (g.every(i => p.done[i])) done[k] = true;
+    if (g.some(i => p.fav[i])) fav[k] = true;
+    if (g.includes(p.idx)) idx = k;
+  });
+  p.cues = cues; p.done = done; p.fav = fav; p.idx = idx; p.ko = {};
+}
+function shortGroups(cues, maxW = 2, gap = 1.2) {
+  const g = []; let curG = null;
+  cues.forEach((c, i) => {
+    if (curG) {
+      const last = cues[curG[curG.length - 1]];
+      const short = curG.reduce((n, k) => n + wc(cues[k].text), 0) <= maxW;
+      if (short && c.s - last.e <= gap && !(c.s === 0 && c.e === 0)) { curG.push(i); return; }
+      g.push(curG);
+    }
+    curG = [i];
+  });
+  if (curG) g.push(curG);
+  // 끝에 남은 짧은 조각은 가까우면 앞 문장에 붙임
+  for (let k = g.length - 1; k > 0; k--) {
+    const a = g[k - 1], b = g[k];
+    if (b.reduce((n, i) => n + wc(cues[i].text), 0) <= maxW && cues[b[0]].s - cues[a[a.length - 1]].e <= gap) { g[k - 1] = a.concat(b); g.splice(k, 1); }
+  }
+  return g;
+}
+$('bShort').onclick = () => {
+  const before = P.cues.length, g = shortGroups(P.cues);
+  if (g.length === before) { $('projMsg').textContent = '합칠 짧은 조각이 없습니다.'; $('projMsg').classList.remove('hide'); return; }
+  regroup(P, g); persist(); renderProj();
+  $('projMsg').textContent = '짧은 조각을 합쳐 ' + before + '문장 → ' + P.cues.length + '문장이 되었습니다. 잘못 합쳐진 곳은 연습 화면의 ✂ 나누기로 되돌릴 수 있습니다.'; $('projMsg').classList.remove('hide');
+};
 function toggleFav(i) { if (P.fav[i]) delete P.fav[i]; else P.fav[i] = true; persist(); }
 
 /* ---------------- 3. 연습 화면 ---------------- */
@@ -341,6 +380,24 @@ document.addEventListener('keydown', e => {
 const rf = f => () => { f(); $('type').focus(); };
 $('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(playCur); $('bFav').onclick = rf(favKey);
 $('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = tot(); miss++; render(); });
+function reNav(i) { nav = P.cues.map((c, k) => k); ni = Math.max(0, Math.min(i, nav.length - 1)); }
+$('bJoin').onclick = () => {
+  const i = cur(); if (i >= P.cues.length - 1) return;
+  regroup(P, P.cues.map((c, k) => k).filter(k => k !== i + 1).map(k => k === i ? [i, i + 1] : [k]));
+  P.idx = i; persist(); reNav(i); go(ni, false); $('type').focus();
+};
+$('bSplit').onclick = () => {
+  const i = cur(), c = P.cues[i];
+  const parts = c.text.match(/[^.?!…]+[.?!…]+["'”’)\]]*|[^.?!…]+$/g)?.map(t => t.trim()).filter(t => /[A-Za-z0-9]/.test(t)) || [];
+  if (parts.length < 2) { $('tm').textContent = '나눌 문장부호(. ? !)가 없습니다.'; return; }
+  const L = parts.reduce((n, t) => n + t.length, 0), span = Math.max(0, c.e - c.s); let t0 = c.s, acc = 0;
+  const cues = parts.map(t => { acc += t.length; const e = +(c.s + span * acc / L).toFixed(2); const r = { s: t0, e, text: t }; t0 = e; return r; });
+  const done = {}, fav = {}; const shift = parts.length - 1;
+  Object.keys(P.done).forEach(k => { k = +k; if (k < i) done[k] = true; else if (k > i) done[k + shift] = true; else cues.forEach((x, j) => done[i + j] = true); });
+  Object.keys(P.fav).forEach(k => { k = +k; if (k < i) fav[k] = true; else if (k > i) fav[k + shift] = true; else cues.forEach((x, j) => fav[i + j] = true); });
+  P.cues.splice(i, 1, ...cues); P.done = done; P.fav = fav; P.idx = i; P.ko = {};
+  persist(); reNav(i); go(ni, false); $('type').focus();
+};
 $('bList').onclick = () => { filter = 'all'; renderProj(); show('proj'); };
 $('speed').onchange = () => { cfg.speed = $('speed').value; saveCfg(); $('type').focus(); };
 $('oAuto').onchange = () => { cfg.auto = $('oAuto').checked; saveCfg(); };
