@@ -149,6 +149,11 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
 .prog{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--soft);font-size:14px}
 .prog .pbar{height:8px;margin-top:8px}
 .ok{color:var(--ok)}.bad{color:var(--red)}
+.queue{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--soft);font-size:14px}.queue .pbar{height:8px}
+#qList{list-style:none;margin:8px 0;padding:0;max-height:340px;overflow:auto}
+#qList li{display:flex;gap:8px;padding:5px 2px;border-top:1px solid var(--line);align-items:baseline}
+#qList .qn{color:var(--mute);min-width:1.6em;text-align:right}#qList .qt{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+#qList .qs{flex:1;color:var(--mute);font-size:13px}#qList .q-run .qs{color:var(--blue)}#qList .q-ok .qs{color:var(--ok)}#qList .q-fail .qs{color:var(--red)}#qList .q-ok{cursor:pointer}
 .set h3{font-size:17px;margin:0 0 4px}
 .set .row{margin-top:10px}
 .set label.f{margin-top:10px}
@@ -168,8 +173,9 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
     <h2 style="font-size:20px">새 프로젝트 만들기</h2>
     <p class="sub" id="helperSt">Whisper 도우미 확인 중…</p>
     <div id="newForm">
-      <div style="margin-top:12px"><label class="f" for="fMedia">영상·음성 파일</label><input id="fMedia" type="file" accept="audio/*,video/*,.mp3,.mp4,.m4a,.wav,.webm,.mkv,.mov"></div>
-      <div class="opts"><label style="flex:1 1 240px">프로젝트 이름 <input type="text" id="pName" placeholder="비우면 파일 이름 사용"></label></div>
+      <div style="margin-top:12px"><label class="f" for="fMedia">영상·음성 파일 <small style="font-weight:400;color:var(--mute)">(여러 개를 한꺼번에 고르면 차례로 분석합니다)</small></label><input id="fMedia" type="file" multiple accept="audio/*,video/*,.mp3,.mp4,.m4a,.wav,.webm,.mkv,.mov"></div>
+      <p class="hint" id="fCount"></p>
+      <div class="opts" id="pNameRow"><label style="flex:1 1 240px">프로젝트 이름 <input type="text" id="pName" placeholder="비우면 파일 이름 사용"></label></div>
       <div class="row" style="margin-top:14px"><button class="pri" id="bCreate">분석해서 만들기</button></div>
       <details class="guide"><summary>자막 파일이 이미 있으면 (선택)</summary>
         <p class="hint">SRT·VTT 자막이 있으면 음성인식 없이 바로 만들 수 있습니다. 위에서 영상·음성 파일도 함께 골라 주세요.</p>
@@ -179,6 +185,12 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
     </div>
     <div id="prog" class="prog hide"><div id="progMsg"></div><div class="pbar"><i id="progBar"></i></div></div>
     <div id="err" class="msg hide"></div>
+    <div id="queue" class="queue hide">
+      <div id="qSum"></div><div class="pbar"><i id="qBar"></i></div>
+      <p class="hint">분석이 끝날 때마다 프로젝트가 위 목록에 생기고 구글 드라이브로 올라갑니다. 이 창(탭)과 도우미 창은 닫지 마세요. 다른 탭·프로그램을 쓰는 건 괜찮습니다.</p>
+      <ol id="qList"></ol>
+      <div class="row"><button id="qStop" class="hide">남은 파일 취소</button><button id="qRetry" class="hide">실패한 파일 다시 시도</button><button id="qClear" class="hide">목록 지우기</button></div>
+    </div>
     <div class="row" style="margin-top:14px"><button id="bDemo">예문 프로젝트로 체험하기</button></div>
   </section>
 </div>
