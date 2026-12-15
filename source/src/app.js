@@ -230,6 +230,8 @@ $('slist').onclick = e => {
 };
 $('bResume').onclick = () => practice(P.idx, 'all');
 $('bFavRun').onclick = () => { const f = Object.keys(P.fav).map(Number).sort((a, b) => a - b); if (f.length) practice(f[0], 'fav'); };
+/* 머리글 높이를 CSS 변수로 (연습 화면을 한 화면에 맞추는 데 사용) */
+{ const hd = document.querySelector('header.top'); const setHH = () => document.documentElement.style.setProperty('--hh', hd.offsetHeight + 'px'); setHH(); addEventListener('resize', setHH); if (window.ResizeObserver) new ResizeObserver(setHH).observe(hd); }
 /* 즐겨찾기·메모 엑셀 다운로드 */
 function episodeOf(p) {
   for (const s of [p.name, p.mediaName]) {

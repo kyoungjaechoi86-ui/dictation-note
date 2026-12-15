@@ -126,6 +126,26 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
 @media(max-width:1100px){.pr{grid-template-columns:minmax(0,1fr)}#dict{position:static;min-height:0}.screen{max-height:48vh}}
 @media(max-width:600px){.sheet{padding-left:40px}.sheet::before{left:28px}.proj{grid-template-columns:40px minmax(0,1fr) auto}.ico{width:40px;height:40px}}
 
+/* 연습 화면을 한 화면(아이패드 사파리 포함)에 맞춤: 영상 칸이 남는 높이에 맞춰 줄어듦 */
+.pr{height:calc(100vh - var(--hh,59px));height:calc(100dvh - var(--hh,59px));grid-template-rows:minmax(0,1fr);padding-top:10px;padding-bottom:10px;gap:12px}
+.pr .lcol,.pr .rcol{min-height:0;gap:10px}
+.pr .screen{flex:0 1 auto;min-height:120px;max-height:none}
+.pr .tool,.pr .sheet{flex:none}
+.pr .memo{min-height:0}
+#dict{min-height:0;height:100%}
+@media(max-width:1366px){
+ .pr{grid-template-columns:minmax(0,1fr) 270px}
+ .tool{gap:6px;padding:6px 8px}.tool button,.tool select{min-height:38px;padding:0 10px;font-size:13.5px}.tool .no{padding:0 4px}
+ .sheet{padding:12px 14px 10px 50px}.sheet::before{left:36px}
+ #sent{font-size:clamp(18px,2.3vw,25px)}
+ .thint{margin-top:4px;font-size:12px}
+ .meta{margin-top:6px;gap:4px 12px}.meta button{min-height:32px}
+}
+@media(max-width:1100px){
+ .pr{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto}
+ .pr .lcol{max-height:calc(100vh - var(--hh,59px) - 20px);max-height:calc(100dvh - var(--hh,59px) - 20px)}
+ #dict{height:auto}.pr .memo{min-height:240px}
+}
 .prog{margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--soft);font-size:14px}
 .prog .pbar{height:8px;margin-top:8px}
 .ok{color:var(--ok)}.bad{color:var(--red)}
@@ -189,7 +209,7 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
       <button id="bPrev">◀ 이전<kbd>←</kbd></button>
       <button id="bNext">다음 ▶<kbd>→</kbd></button>
       <span class="sp"></span>
-      <button id="bJoin" title="이 문장과 다음 문장을 하나로">＋ 다음과 합치기</button>
+      <button id="bJoin" title="이 문장과 다음 문장을 하나로">＋ 합치기</button>
       <button id="bSplit" title="문장부호(. ? !) 기준으로 나누기">✂ 나누기</button>
       <button id="bList">문장 목록</button>
     </div>
