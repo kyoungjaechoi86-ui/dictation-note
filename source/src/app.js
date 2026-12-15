@@ -1,4 +1,5 @@
 // 받아쓰기 노트 - 웹앱 본체
+import { makeXlsx } from './xlsx.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -229,6 +230,45 @@ $('slist').onclick = e => {
 };
 $('bResume').onclick = () => practice(P.idx, 'all');
 $('bFavRun').onclick = () => { const f = Object.keys(P.fav).map(Number).sort((a, b) => a - b); if (f.length) practice(f[0], 'fav'); };
+/* 머리글 높이를 CSS 변수로 (연습 화면을 한 화면에 맞추는 데 사용) */
+{ const hd = document.querySelector('header.top'); const setHH = () => document.documentElement.style.setProperty('--hh', hd.offsetHeight + 'px'); setHH(); addEventListener('resize', setHH); if (window.ResizeObserver) new ResizeObserver(setHH).observe(hd); }
+/* 즐겨찾기·메모 엑셀 다운로드 */
+function episodeOf(p) {
+  for (const s of [p.name, p.mediaName]) {
+    if (!s) continue;
+    let m = s.match(/s(?:eason)?[\s._-]*(\d{1,2})[\s._-]*e(?:p(?:isode)?)?[\s._-]*(\d{1,3})/i) || s.match(/(?:^|[^\d])(\d{1,2})x(\d{2,3})(?:[^\d]|$)/i) || s.match(/시즌\s*(\d{1,2})\D{0,6}?(\d{1,3})\s*(?:화|회|편|에피소드)/);
+    if (m) return 'S' + m[1].padStart(2, '0') + 'E' + m[2].padStart(2, '0');
+  }
+  return p.name;
+}
+function hms(t) { t = Math.max(0, Math.round(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); }
+async function exportXlsx() {
+  if (!P) return;
+  const ep = episodeOf(P), off = P.offset || 0, timed = P.cues.some(c => c.e > 0);
+  const favs = Object.keys(P.fav).map(Number).filter(i => P.cues[i]).sort((a, b) => a - b);
+  const s1 = [timed ? ['시즌·에피소드', '번호', '시간', '문장'] : ['시즌·에피소드', '번호', '문장']];
+  favs.forEach(i => { const c = P.cues[i]; s1.push(timed ? [ep, i + 1, hms(c.s + off), c.text] : [ep, i + 1, c.text]); });
+  if (favs.length === 0) s1.push(timed ? [ep, '', '', '(즐겨찾기한 문장이 없습니다)'] : [ep, '', '(즐겨찾기한 문장이 없습니다)']);
+  const lines = String(P.memo || '').replace(/\r\n?/g, '\n').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  const s2 = [['메모 (' + P.name + ')'], ...(lines.length ? lines.map(l => [l]) : [['(메모가 없습니다)']])];
+  const blob = makeXlsx([
+    { name: '즐겨찾기', header: true, cols: timed ? [16, 7, 9, 90] : [16, 7, 90], rows: s1 },
+    { name: '메모', header: true, cols: [100], rows: s2 },
+  ]);
+  const fname = (P.name.replace(/[\\\/:*?"<>|]+/g, ' ').trim() || 'project') + '_즐겨찾기_메모.xlsx';
+  // 홈 화면에 추가한 아이패드 앱에서는 일반 다운로드가 막히는 경우가 있어 공유 시트(파일에 저장)를 사용
+  const ios = /iP(ad|hone|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  if (ios && standalone && navigator.canShare) {
+    const file = new File([blob], fname, { type: blob.type });
+    if (navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = fname; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+$('bXlsx').onclick = () => exportXlsx().catch(e => { $('projMsg').textContent = '엑셀 만들기 실패: ' + e.message; $('projMsg').classList.remove('hide'); });
 $('bDel').onclick = async () => {
   if (!$('bDel').dataset.ok) {
     $('bDel').dataset.ok = 1; $('bDel').textContent = '한 번 더 누르면 삭제';
@@ -363,8 +403,8 @@ function keys(e) {
   const k = e.key;
   if (k === ' ') { e.preventDefault(); }
   else if (k === 'Enter') { e.preventDefault(); playCur(); }
-  else if (k === 'PageDown') { e.preventDefault(); go(ni + 1); }
-  else if (k === 'PageUp') { e.preventDefault(); go(ni - 1); }
+  else if (k === 'ArrowRight' || k === 'Right' || k === 'PageDown') { e.preventDefault(); go(ni + 1); }
+  else if (k === 'ArrowLeft' || k === 'Left' || k === 'PageUp') { e.preventDefault(); go(ni - 1); }
   else if (k === 'Home') { e.preventDefault(); favKey(); }
   else if (k === 'Tab') { e.preventDefault(); hint(); }
   else if (k === 'Backspace' || k === 'Escape') { e.preventDefault(); }
