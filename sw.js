@@ -1,5 +1,5 @@
 // 오프라인에서도 앱 화면이 열리도록: 앱 파일은 네트워크 우선, 실패 시 저장본 사용
-const C = 'dn-7bd053a08b';
+const C = 'dn-2a5c92979d';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

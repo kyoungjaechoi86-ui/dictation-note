@@ -128,66 +128,167 @@ async function checkHelper() {
     $('helperSt').innerHTML = '새 프로젝트 분석은 <b>윈도우 PC에서 Whisper 도우미(start.bat)를 켠 상태</b>에서만 됩니다. 이 기기에서는 만들어진 프로젝트로 연습할 수 있습니다.';
   }
   $('bCreate').disabled = !helperOk;
+  $('bCreate').textContent = qRunning ? '대기열에 추가' : '분석해서 만들기';
   return helperOk;
 }
 
-async function finishProject(p, blob) {
-  // 미디어 저장, 업로드, 번역, 동기화
+async function finishProject(p, blob, onProg, open = true) {
+  // 미디어 저장, 업로드, 동기화
   await db.putMedia(p.id, blob).catch(() => {});
-  if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(blob); mediaFor = p.id; media.src = mediaUrl;
+  if (open) { if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(blob); mediaFor = p.id; media.src = mediaUrl; }
   await db.put(p).catch(() => {});
-  if (gd.ok()) await uploadMedia(p, blob);
+  if (gd.ok()) await uploadMedia(p, blob, onProg);
   else p.uploadErr = '구글 드라이브가 연결되지 않아 아이패드로 보내지 못했습니다. 연결한 뒤 PC에서 이 프로젝트를 다시 열면 올라갑니다.';
   touch(p); await saveNow(p);
 }
 
 
 /* 미디어 업로드·다운로드 (구글 드라이브) */
-async function uploadMedia(p, blob) {
+async function uploadMedia(p, blob, onProg) {
   try {
     const name = 'media-' + p.id + (p.isVideo ? '.mp4' : '.m4a');
-    p.mediaFileId = await gd.uploadBig(name, blob, { dnType: 'media', pid: p.id }, f => prog('아이패드용 파일 올리는 중 ' + Math.round(f * 100) + '% (' + (blob.size / 1e6).toFixed(0) + 'MB)', 90 + f * 8));
+    p.mediaFileId = await gd.uploadBig(name, blob, { dnType: 'media', pid: p.id }, onProg || (f => prog('아이패드용 파일 올리는 중 ' + Math.round(f * 100) + '% (' + (blob.size / 1e6).toFixed(0) + 'MB)', 90 + f * 8)));
     p.mediaSize = blob.size; p.mediaType = blob.type || (p.isVideo ? 'video/mp4' : 'audio/mp4'); delete p.uploadErr;
   } catch (e) { p.uploadErr = '올리기 실패: ' + (e.message || e) + ' PC에서 이 프로젝트를 다시 열면 다시 시도합니다.'; }
 }
 async function retryUpload(p) {
   const b = await db.getMedia(p.id).catch(() => null);
   if (!b || !gd.ok() || p.mediaFileId) return;
-  await uploadMedia(p, b); touch(p); await saveNow(p);
+  await uploadMedia(p, b, () => {}); touch(p); await saveNow(p);
+}
+// 구글 연결이 (다시) 되면, 연결이 끊긴 사이 만든 프로젝트의 영상을 자동으로 올림
+let retrying = false;
+async function retryPending() {
+  if (retrying || !gd.ok()) return; retrying = true;
+  try {
+    for (const p of await listProjects()) {
+      if (!p.uploadErr || p.mediaFileId || p.demo || !gd.ok()) continue;
+      syncSt('밀린 영상 올리는 중…'); await retryUpload(p);
+    }
+  } finally { retrying = false; }
+  if (view === 'home') renderHome(); if (view === 'proj') renderProj();
 }
 
-$('bCreate').onclick = async () => {
-  err(''); const mf = $('fMedia').files[0];
-  if (!mf) return err('영상·음성 파일을 먼저 골라 주세요.');
-  if (cfg.gClient && (!gd.tok || gd.tok.exp < Date.now() + 40 * 60000)) gd.connect();  // 긴 분석 뒤 올리기 전에 연결이 끊기지 않도록
-  if (!(await checkHelper())) return err('Whisper 도우미에 연결되지 않았습니다. PC에서 start.bat을 실행했는지 확인해 주세요.');
-  busyWork = true; $('bCreate').disabled = true;
-  const base = cfg.helper.replace(/\/$/, '');
+/* ---------------- 새 프로젝트: 여러 파일을 대기열에 넣고 하나씩 차례로 분석 ---------------- */
+const Q = []; // { file, name, st: wait|run|ok|fail|skip|cancel, msg, pct, pid }
+let qRunning = false, qStop = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function niceName(fn) {
+  let b = fn.replace(/\.[^.]+$/, '');
+  if (!/\s/.test(b) && /[._]/.test(b)) b = b.replace(/[._]+/g, ' '); // Friends.S01E03.The.One → Friends S01E03 The One
+  return b.trim() || fn;
+}
+const Q_LABEL = { wait: '대기', run: '진행 중', ok: '완료', fail: '실패', skip: '건너뜀', cancel: '취소' };
+function renderQueue() {
+  const box = $('queue'); if (!box) return;
+  $('bCreate').textContent = qRunning ? '대기열에 추가' : '분석해서 만들기';
+  box.classList.toggle('hide', Q.length < 2); if (Q.length < 2) return;
+  const c = k => Q.filter(q => q.st === k).length, run = Q.find(q => q.st === 'run');
+  const ok = c('ok'), fail = c('fail'), wait = c('wait'), skip = c('skip');
+  $('qSum').innerHTML = (qRunning ? '<b>분석 중</b> · ' : '<b>' + (qStop && wait ? '멈춤' : '끝났습니다') + '</b> · ') + '완료 ' + ok + ' / 전체 ' + Q.length + (fail ? ' · <span class="bad">실패 ' + fail + '</span>' : '') + (skip ? ' · 건너뜀 ' + skip : '') + (wait ? ' · 남음 ' + wait : '');
+  $('qBar').style.width = (Q.length ? (ok + fail + skip + c('cancel') + (run ? (run.pct || 0) / 100 : 0)) / Q.length * 100 : 0) + '%';
+  $('qList').innerHTML = Q.map((q, i) => '<li class="q-' + q.st + '"><span class="qn">' + (i + 1) + '</span><span class="qt">' + esc(q.name) + '</span><span class="qs">' + Q_LABEL[q.st] + (q.msg ? ' · ' + esc(q.msg) : '') + '</span></li>').join('');
+  $('qStop').classList.toggle('hide', !qRunning || !wait);
+  $('qRetry').classList.toggle('hide', qRunning || !fail);
+  $('qClear').classList.toggle('hide', qRunning);
+}
+
+const helperBase = () => cfg.helper.replace(/\/$/, '');
+// 도우미가 꺼져 있으면 켜질 때까지 기다림 (멈춤 누르면 중단)
+async function waitHelper(item) {
+  while (!(await checkHelper())) {
+    if (qStop) return false;
+    item.msg = 'Whisper 도우미 연결 끊김. 도우미(start.bat)를 켜면 자동으로 이어갑니다'; renderQueue();
+    await sleep(10000);
+  }
+  return true;
+}
+
+// 파일 하나 분석 → 프로젝트 저장 → 구글 드라이브 올리기
+async function analyzeOne(item, name) {
+  const base = helperBase(), mf = item.file;
+  const setP = (msg, pct) => { item.msg = msg; item.pct = pct; renderQueue(); if (Q.length === 1) prog(msg, pct); };
+  setP('파일을 도우미로 보내는 중', 2);
+  const r = await fetch(base + '/jobs', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(mf.name), 'Content-Type': 'application/octet-stream' }, body: mf });
+  const { id } = await r.json();
+  let job, miss = 0;
   try {
-    prog('파일을 도우미로 보내는 중', 2);
-    const r = await fetch(base + '/jobs', { method: 'POST', headers: { 'X-Filename': encodeURIComponent(mf.name), 'Content-Type': 'application/octet-stream' }, body: mf });
-    const { id } = await r.json();
-    let job;
     for (;;) {
-      await new Promise(res => setTimeout(res, 1500));
-      job = await (await fetch(base + '/jobs/' + id, { cache: 'no-store' })).json();
+      await sleep(1500);
+      try { job = await (await fetch(base + '/jobs/' + id, { cache: 'no-store' })).json(); miss = 0; }
+      catch (e) { if (++miss > 40) throw new Error('도우미 응답 없음'); continue; }
+      if (job.error) throw new Error('도우미가 작업을 잃어버렸습니다 (도우미를 다시 켰다면 이 파일만 다시 시도하세요)');
       if (job.stage === 'error') throw new Error(job.msg);
       if (job.stage === 'done') break;
       const pct = job.stage === 'transcribe' ? 5 + job.pct * 0.75 : job.stage === 'compress' ? 82 : 4;
-      prog(job.msg + (job.stage === 'transcribe' ? ' ' + job.pct + '%' : ''), pct);
+      setP(job.msg + (job.stage === 'transcribe' ? ' ' + job.pct + '%' : ''), pct);
     }
-    prog('결과 받는 중', 88);
+    setP('결과 받는 중', 88);
     const blob = await (await fetch(base + '/jobs/' + id + '/media')).blob();
-    fetch(base + '/jobs/' + id, { method: 'DELETE' }).catch(() => {});
     const res = job.result;
-    const p = { id: newId(), name: $('pName').value.trim() || mf.name.replace(/\.[^.]+$/, ''), mediaName: mf.name, isVideo: res.isVideo, cues: res.sentences, done: {}, fav: {}, ko: {}, vocab: [], idx: 0, offset: 0, created: Date.now(), updated: Date.now() };
-    await finishProject(p, new Blob([blob], { type: res.mediaType }));
-    P = p; $('fMedia').value = ''; $('pName').value = ''; prog(null);
+    const p = { id: newId(), name, mediaName: mf.name, isVideo: res.isVideo, cues: res.sentences, done: {}, fav: {}, ko: {}, vocab: [], idx: 0, offset: 0, created: Date.now(), updated: Date.now() };
+    await finishProject(p, new Blob([blob], { type: res.mediaType }), f => setP('구글 드라이브에 올리는 중 ' + Math.round(f * 100) + '%', 90 + f * 9), Q.length === 1);
+    return p;
+  } finally { fetch(base + '/jobs/' + id, { method: 'DELETE' }).catch(() => {}); }
+}
+
+async function runQueue() {
+  if (qRunning) return; qRunning = true; qStop = false; busyWork = true; renderQueue();
+  let last = null;
+  try {
+    for (;;) {
+      const item = Q.find(q => q.st === 'wait');
+      if (!item || qStop) break;
+      item.st = 'run'; item.pct = 0; item.msg = ''; renderQueue();
+      if (!(await waitHelper(item))) { item.st = 'wait'; item.msg = ''; break; }
+      try {
+        const name = Q.length === 1 && $('pName').value.trim() ? $('pName').value.trim() : item.name;
+        const p = await analyzeOne(item, name);
+        item.st = 'ok'; item.pct = 100; item.pid = p.id; last = p;
+        item.msg = p.cues.length + '문장' + (p.uploadErr && cfg.gClient ? ' · 아이패드로는 아직 안 올라감 (구글 연결을 다시 누르면 자동으로 올라갑니다)' : '');
+      } catch (e) { item.st = 'fail'; item.msg = e.message || String(e); }
+      renderQueue(); if (view === 'home') renderHome();
+    }
+  } finally {
+    if (qStop) Q.forEach(q => { if (q.st === 'wait') { q.st = 'cancel'; q.msg = ''; } });
+    qRunning = false; busyWork = false; prog(null); renderQueue();
+  }
+  // 파일 하나만 분석했으면 예전처럼 바로 그 프로젝트를 엶
+  if (Q.length === 1 && last && Q[0].st === 'ok') {
+    P = last; Q.length = 0; $('pName').value = ''; renderQueue();
     filter = 'all'; renderProj(); show('proj');
-  } catch (e) {
-    prog(null); err('분석 실패: ' + (e.message || e));
-  } finally { busyWork = false; $('bCreate').disabled = !helperOk; }
+  } else if (Q.length === 1 && Q[0].st === 'fail') { err('분석 실패: ' + Q[0].msg); Q.length = 0; renderQueue(); }
+  else if (view === 'home') renderHome();
+}
+
+$('bCreate').onclick = async () => {
+  err(''); const files = [...$('fMedia').files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (!files.length) return err('영상·음성 파일을 먼저 골라 주세요.');
+  if (cfg.gClient && (!gd.tok || gd.tok.exp < Date.now() + 40 * 60000)) gd.connect();  // 긴 분석 뒤 올리기 전에 연결이 끊기지 않도록
+  if (!(await checkHelper())) return err('Whisper 도우미에 연결되지 않았습니다. PC에서 start.bat을 실행했는지 확인해 주세요.');
+  if (!qRunning && Q.length && !Q.some(q => q.st === 'wait')) Q.length = 0; // 지난 결과 목록은 지우고 새로 시작
+  const have = new Set((await listProjects()).map(p => p.mediaName));
+  for (const f of files) {
+    const dup = (files.length > 1 && have.has(f.name)) || Q.some(q => q.file.name === f.name && q.st !== 'fail' && q.st !== 'cancel');
+    Q.push({ file: f, name: niceName(f.name), st: dup ? 'skip' : 'wait', msg: dup ? '같은 파일로 만든 프로젝트가 이미 있음' : '', pct: 0 });
+  }
+  $('fMedia').value = ''; updFileHint(); renderQueue();
+  runQueue();
 };
+$('qStop').onclick = () => { qStop = true; renderQueue(); };
+$('qRetry').onclick = () => { Q.forEach(q => { if (q.st === 'fail') { q.st = 'wait'; q.msg = ''; q.pct = 0; } }); runQueue(); };
+$('qClear').onclick = () => { Q.length = 0; renderQueue(); };
+$('qList').onclick = async e => {
+  const li = e.target.closest('li'); if (!li) return;
+  const q = Q[[...li.parentNode.children].indexOf(li)];
+  if (q && q.pid) { P = await db.get(q.pid); if (P) { filter = 'all'; renderProj(); show('proj'); } }
+};
+function updFileHint() {
+  const n = $('fMedia').files.length;
+  $('fCount').textContent = n > 1 ? n + '개 파일을 골랐습니다. 이름 순서대로 하나씩 분석해 각각 프로젝트로 만듭니다 (프로젝트 이름은 파일 이름).' : '';
+  $('pNameRow').classList.toggle('hide', n > 1);
+}
+$('fMedia').onchange = updFileHint;
 $('bCreateSub').onclick = async () => {
   err(''); const mf = $('fMedia').files[0], sf = $('fSub').files[0];
   if (!mf || !sf) return err('영상·음성 파일과 자막 파일을 모두 골라 주세요.');
@@ -564,6 +665,7 @@ async function syncAll() {
     if (view === 'home') renderHome(); if (view === 'proj') renderProj();
   } catch (e) { syncSt('동기화 실패', 'bad'); }
   syncing = false; updSync();
+  retryPending();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncAll(); });
 
