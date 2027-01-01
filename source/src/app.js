@@ -330,7 +330,7 @@ $('slist').onclick = e => {
   const li = e.target.closest('li[data-i]'); if (li) practice(+li.dataset.i, filter);
 };
 $('bResume').onclick = () => practice(P.idx, 'all');
-$('bFavRun').onclick = () => { const f = Object.keys(P.fav).map(Number).sort((a, b) => a - b); if (f.length) practice(f[0], 'fav'); };
+$('bFavRun').onclick = () => { const f = Object.keys(P.fav).map(Number).sort((a, b) => a - b); if (f.length) practice(f[0], 'fav', true); };
 /* 머리글 높이를 CSS 변수로 (연습 화면을 한 화면에 맞추는 데 사용) */
 { const hd = document.querySelector('header.top'); const setHH = () => document.documentElement.style.setProperty('--hh', hd.offsetHeight + 'px'); setHH(); addEventListener('resize', setHH); if (window.ResizeObserver) new ResizeObserver(setHH).observe(hd); }
 /* 즐겨찾기·메모 엑셀 다운로드 */
@@ -396,7 +396,8 @@ function regroup(p, groups) { // groups: [[원래 번호들]]
 function toggleFav(i) { if (P.fav[i]) delete P.fav[i]; else P.fav[i] = true; persist(); }
 
 /* ---------------- 3. 연습 화면 ---------------- */
-async function practice(i, f) {
+async function practice(i, f, again) {
+  redo = again ? new Set() : null;
   nav = P.cues.map((c, k) => k).filter(k => passF(f || 'all', k));
   if (!nav.includes(i)) nav = P.cues.map((c, k) => k);
   ni = Math.max(0, nav.indexOf(i)); $('oOffset').value = P.offset || 0;
@@ -435,7 +436,10 @@ $('fRelink').onchange = async () => {
   if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(f); mediaFor = P.id; media.src = mediaUrl; pendingPlay = true; loadMedia();
 };
 
-function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playWhenReady(); else if (media.paused) stopAt = null; }
+// 완료한 문장은 받아쓴 내용을 그대로 보여 줌. '즐겨찾기만 연습'(redo)은 복습이므로 이번에 다시 맞힌 문장만 보여 줌
+let redo = null;
+const startPos = () => P.done[cur()] && (!redo || redo.has(cur())) ? tot() : 0;
+function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = startPos(); if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playWhenReady(); else if (media.paused) stopAt = null; }
 const tot = () => letters(P.cues[cur()].text).length;
 function render() {
   const i = cur(), c = P.cues[i], done = pos >= tot();
@@ -449,7 +453,7 @@ function render() {
     for (const ch of c.text) { if (!isA(ch)) { h += esc(ch); continue; } h += n < pos ? esc(ch) : '<span class="m' + (n === pos ? ' cur' : '') + '">*</span>'; n++; }
     s.innerHTML = h;
   }
-  $('sent').closest('.sheet').classList.toggle('fin', done); $('doneN').textContent = Object.keys(P.done).length + ' / ' + P.cues.length;
+  $('sent').closest('.sheet').classList.toggle('fin', done); $('bShow').textContent = done ? '다시 쓰기' : '정답 보기'; $('doneN').textContent = Object.keys(P.done).length + ' / ' + P.cues.length;
   $('tm').textContent = P.demo ? '' : fmt(c.s) + ' – ' + fmt(c.e);
   $('bPrev').disabled = ni === 0; $('bNext').disabled = ni === nav.length - 1;
 }
@@ -476,7 +480,7 @@ function togglePause() {
 function tick() { if (stopAt !== null && media.currentTime >= stopAt) { media.pause(); stopAt = null; return; } if (!media.paused) raf = requestAnimationFrame(tick); }
 media.addEventListener('play', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); });
 function complete() {
-  P.done[cur()] = true; persist(); render();
+  P.done[cur()] = true; if (redo) redo.add(cur()); persist(); render();
   if ($('oAuto').checked && ni < nav.length - 1) { const k = ni; setTimeout(() => { if (ni === k && view === 'prac') go(ni + 1); }, 1500); }
 }
 function typeChar(ch) {
@@ -534,8 +538,8 @@ document.addEventListener('keydown', e => {
 });
 const rf = f => () => { f(); $('type').focus(); };
 $('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(playCur); $('bFav').onclick = rf(favKey);
-$('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = tot(); render(); });
-function reNav(i) { nav = P.cues.map((c, k) => k); ni = Math.max(0, Math.min(i, nav.length - 1)); }
+$('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = pos >= tot() ? 0 : tot(); render(); });
+function reNav(i) { redo = null; nav = P.cues.map((c, k) => k); ni = Math.max(0, Math.min(i, nav.length - 1)); }
 $('bJoin').onclick = () => {
   const i = cur(); if (i >= P.cues.length - 1) return;
   regroup(P, P.cues.map((c, k) => k).filter(k => k !== i + 1).map(k => k === i ? [i, i + 1] : [k]));
