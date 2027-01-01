@@ -87,7 +87,8 @@ details.guide ol{margin:8px 0 0;padding-left:20px}details.guide li{margin:4px 0}
 .sheet::before{content:"";position:absolute;left:42px;top:0;bottom:0;width:2px;background:var(--red);opacity:.5}
 #sent{font:500 clamp(20px,2.6vw,28px)/1.65 "JetBrains Mono",monospace;letter-spacing:.02em;word-break:break-word;min-height:1.65em;background:repeating-linear-gradient(transparent 0 calc(1.65em - 1px),var(--rule) calc(1.65em - 1px) 1.65em)}
 #sent .m{color:var(--mute)}#sent .cur{background:light-dark(#fff1c2,#4a3f12);border-radius:3px}
-#sent.done{font-family:"Noto Sans KR",sans-serif;font-weight:600;color:var(--ok)}
+#sent .w{display:inline-block;max-width:100%}
+#sent.done{color:var(--ok)}
 
 #sent.shake{animation:sh .25s}@keyframes sh{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
 @media(prefers-reduced-motion:reduce){#sent.shake{animation:none}}
@@ -227,7 +228,7 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
     </div>
     <div class="sheet">
       <div class="sbox"><div id="sent" aria-live="polite"></div><input id="type" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"  aria-label="받아쓰기 입력"></div>
-      <p class="thint" id="thint">문장을 누르고 들리는 대로 입력하세요 (띄어쓰기·부호·대소문자 생략) · <kbd>Space</kbd> 일시정지/이어서 재생</p>
+      <p class="thint" id="thint">문장을 누르고 들리는 대로 입력하세요 (띄어쓰기·부호·대소문자 생략) · <kbd>Space</kbd> 일시정지/이어서 재생 · 단어 클릭 = 그 단어부터 재생</p>
       <div class="meta">
         <span>완료 <b id="doneN">0</b></span><span id="tm"></span>
         <button id="bHint">한 글자 힌트 <kbd>Tab</kbd></button><button id="bWord">한 단어</button><button id="bShow">정답 보기</button>
@@ -266,6 +267,6 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
   </section>
 </div>
 
-<script type="module" src="app.js?v=9d7b3dbd74"></script>
+<script type="module" src="app.js?v=eebe5581ee"></script>
 </body>
 </html>

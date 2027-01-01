@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("DICT_PORT", "8765"))
 MODEL = os.environ.get("DICT_MODEL", "small.en")   # 더 정확: medium.en (느림), 더 빠름: base.en
 QUALITY = os.environ.get("DICT_QUALITY", "28")         # 영상 화질: 낮을수록 선명하고 큼 (23~32)
-VERSION = "1.4"
+VERSION = "1.5"
 
 jobs = {}
 jobs_lock = threading.Lock()
@@ -75,8 +75,20 @@ def load_audio(path):
     return np.frombuffer(r.stdout, np.int16).astype(np.float32) / 32768.0
 
 
+def word_starts(ws):
+    """띄어쓰기 기준 단어마다 시작 시간 (앱에서 단어를 눌러 재생할 때 사용)"""
+    starts, gap = [], True
+    for w in ws:
+        for ch in w["word"]:
+            if ch.isspace():
+                gap = True
+            elif gap:
+                starts.append(round(float(w["start"]), 2)); gap = False
+    return starts
+
+
 def build_sentences(words):
-    """단어 목록(문장부호 포함) -> 문장 [{s,e,text}]"""
+    """단어 목록(문장부호 포함) -> 문장 [{s,e,text,w}]  w: 단어별 시작 시간"""
     out, cur = [], []
     for i, w in enumerate(words):
         if cur and w["start"] - cur[-1]["end"] > 1.5:
@@ -93,7 +105,7 @@ def build_sentences(words):
     for ws in out:
         text = re.sub(r"\s+", " ", "".join(w["word"] for w in ws)).strip()
         if re.search(r"[A-Za-z0-9]", text):
-            res.append({"s": round(ws[0]["start"], 2), "e": round(ws[-1]["end"], 2), "text": text})
+            res.append({"s": round(ws[0]["start"], 2), "e": round(ws[-1]["end"], 2), "text": text, "w": word_starts(ws)})
     return res   # 짧은 조각 자동 합치기는 사용하지 않음 (사용자 요청)
 
 
