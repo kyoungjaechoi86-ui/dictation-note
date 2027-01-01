@@ -435,7 +435,7 @@ $('fRelink').onchange = async () => {
   if (mediaUrl) URL.revokeObjectURL(mediaUrl); mediaUrl = URL.createObjectURL(f); mediaFor = P.id; media.src = mediaUrl; pendingPlay = true; loadMedia();
 };
 
-function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playWhenReady(); }
+function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = 0; if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playWhenReady(); else if (media.paused) stopAt = null; }
 const tot = () => letters(P.cues[cur()].text).length;
 function render() {
   const i = cur(), c = P.cues[i], done = pos >= tot();
@@ -461,9 +461,16 @@ function playWhenReady() {
 media.addEventListener('loadedmetadata', () => { if (pendingPlay && view === 'prac' && P && mediaFor === P.id) { pendingPlay = false; playCur(); } });
 function playCur() {
   const c = P.cues[cur()], rate = +$('speed').value;
-  if (P.demo) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(c.text); u.lang = 'en-US'; u.rate = rate; speechSynthesis.speak(u); } catch {} return; }
+  if (P.demo) { try { speechSynthesis.cancel(); speechSynthesis.resume(); const u = new SpeechSynthesisUtterance(c.text); u.lang = 'en-US'; u.rate = rate; speechSynthesis.speak(u); } catch {} return; }
   if (!mediaUrl || mediaFor !== P.id) return;
   const off = +$('oOffset').value || 0; media.playbackRate = rate; media.currentTime = Math.max(0, c.s + off - 0.2); stopAt = c.e + off + 0.25;
+  const pr = media.play(); if (pr && pr.catch) pr.catch(() => {});
+}
+// 스페이스: 문장 재생 중이면 그 자리에서 일시정지, 멈춘 상태면 이어서 재생. 문장이 끝난 뒤(stopAt === null)에는 아무 일도 하지 않음
+function togglePause() {
+  if (P.demo) { try { if (speechSynthesis.paused) speechSynthesis.resume(); else if (speechSynthesis.speaking) speechSynthesis.pause(); } catch {} return; }
+  if (stopAt === null || media.ended || !mediaUrl || mediaFor !== P.id) return;
+  if (!media.paused) { media.pause(); return; }
   const pr = media.play(); if (pr && pr.catch) pr.catch(() => {});
 }
 function tick() { if (stopAt !== null && media.currentTime >= stopAt) { media.pause(); stopAt = null; return; } if (!media.paused) raf = requestAnimationFrame(tick); }
@@ -502,7 +509,7 @@ $('type').addEventListener('input', e => {
 });
 function keys(e) {
   const k = e.key;
-  if (k === ' ') { e.preventDefault(); }
+  if (k === ' ') { e.preventDefault(); if (!e.repeat) togglePause(); }
   else if (k === 'Enter') { e.preventDefault(); playCur(); }
   else if (k === 'ArrowRight' || k === 'Right' || k === 'PageDown') { e.preventDefault(); go(ni + 1); }
   else if (k === 'ArrowLeft' || k === 'Left' || k === 'PageUp') { e.preventDefault(); go(ni - 1); }
@@ -513,7 +520,7 @@ function keys(e) {
   return true;
 }
 $('type').addEventListener('keydown', e => {
-  if (e.key === 'Process' && e.code === 'Space') { e.preventDefault(); return; }
+  if (e.key === 'Process' && e.code === 'Space') { e.preventDefault(); if (!e.repeat) togglePause(); return; }
   if (e.key === 'Process' && e.code === 'Enter') { e.preventDefault(); playCur(); return; }
   if (keys(e)) return;
   const ch = codeChar(e);
