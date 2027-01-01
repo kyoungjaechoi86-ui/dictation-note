@@ -59,6 +59,13 @@ const isA = ch => /[a-z0-9]/.test(norm(ch));
 const letters = t => [...t].filter(isA).map(norm);
 const mask = t => [...t].map(ch => isA(ch) ? '*' : ch).join('');
 const fmt = t => { t = Math.max(0, t); return Math.floor(t / 60) + ':' + (t % 60).toFixed(1).padStart(4, '0'); };
+/* 단어별 시작 시간: 도우미 1.5부터는 측정값(c.w), 그 전 자료는 문장 길이를 글자 수·쉼표 비율로 나눈 추정값 */
+const toks = t => t.split(/\s+/).filter(Boolean);
+function wordTimes(c) {
+  const ts = toks(c.text); if (c.w && c.w.length === ts.length) return c.w;
+  const wt = ts.map(t => letters(t).length + 1 + (/[,;:.?!…—-]["'”’)\]]*$/.test(t) ? 3 : 0)), L = wt.reduce((a, b) => a + b, 0) || 1;
+  let acc = 0; return wt.map(x => { const s = c.s + Math.max(0, c.e - c.s) * acc / L; acc += x; return +s.toFixed(2); });
+}
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------------- 상태 ---------------- */
@@ -386,7 +393,7 @@ function regroup(p, groups) { // groups: [[원래 번호들]]
   groups.forEach(g => {
     const cs = g.map(i => p.cues[i]);
     const k = cues.length;
-    cues.push({ s: cs[0].s, e: cs[cs.length - 1].e, text: cs.map(c => c.text).join(' ') });
+    cues.push(cs.length === 1 ? cs[0] : { s: cs[0].s, e: cs[cs.length - 1].e, text: cs.map(c => c.text).join(' '), w: cs.flatMap(wordTimes) });
     if (g.every(i => p.done[i])) done[k] = true;
     if (g.some(i => p.fav[i])) fav[k] = true;
     if (g.includes(p.idx)) idx = k;
@@ -446,13 +453,13 @@ function render() {
   $('no').textContent = String(i + 1).padStart(2, '0') + ' / ' + P.cues.length + (nav.length < P.cues.length ? ' (선택 ' + (ni + 1) + '/' + nav.length + ')' : '');
   $('bFav').classList.toggle('on', !!P.fav[i]); $('bFav').firstChild.textContent = P.fav[i] ? '★ 즐겨찾기' : '☆ 즐겨찾기';
   const s = $('sent'); s.classList.toggle('done', done);
-  if (done) {
-    s.textContent = c.text;
-  } else {
-    let n = 0, h = '';
-    for (const ch of c.text) { if (!isA(ch)) { h += esc(ch); continue; } h += n < pos ? esc(ch) : '<span class="m' + (n === pos ? ' cur' : '') + '">*</span>'; n++; }
-    s.innerHTML = h;
-  }
+  // 가려진 상태와 완료 상태가 같은 구조(단어별·글자별 칸)라서 완료해도 줄바꿈·위치가 바뀌지 않음
+  let n = 0;
+  s.innerHTML = toks(c.text).map((t, k) => {
+    let h = '';
+    for (const ch of t) { if (!isA(ch)) { h += esc(ch); continue; } h += n < pos ? '<span>' + esc(ch) + '</span>' : '<span class="m' + (n === pos ? ' cur' : '') + '">*</span>'; n++; }
+    return '<span class="w" data-w="' + k + '">' + h + '</span>';
+  }).join(' ');
   $('sent').closest('.sheet').classList.toggle('fin', done); $('bShow').textContent = done ? '다시 쓰기' : '정답 보기'; $('doneN').textContent = Object.keys(P.done).length + ' / ' + P.cues.length;
   $('tm').textContent = P.demo ? '' : fmt(c.s) + ' – ' + fmt(c.e);
   $('bPrev').disabled = ni === 0; $('bNext').disabled = ni === nav.length - 1;
@@ -463,11 +470,12 @@ function playWhenReady() {
   pendingPlay = true;
 }
 media.addEventListener('loadedmetadata', () => { if (pendingPlay && view === 'prac' && P && mediaFor === P.id) { pendingPlay = false; playCur(); } });
-function playCur() {
+// from: 시작할 단어 번호. 없으면 문장 처음부터
+function playCur(from = 0) {
   const c = P.cues[cur()], rate = +$('speed').value;
-  if (P.demo) { try { speechSynthesis.cancel(); speechSynthesis.resume(); const u = new SpeechSynthesisUtterance(c.text); u.lang = 'en-US'; u.rate = rate; speechSynthesis.speak(u); } catch {} return; }
+  if (P.demo) { try { speechSynthesis.cancel(); speechSynthesis.resume(); const u = new SpeechSynthesisUtterance(toks(c.text).slice(from).join(' ')); u.lang = 'en-US'; u.rate = rate; speechSynthesis.speak(u); } catch {} return; }
   if (!mediaUrl || mediaFor !== P.id) return;
-  const off = +$('oOffset').value || 0; media.playbackRate = rate; media.currentTime = Math.max(0, c.s + off - 0.2); stopAt = c.e + off + 0.25;
+  const off = +$('oOffset').value || 0; media.playbackRate = rate; media.currentTime = Math.max(0, (from ? wordTimes(c)[from] - 0.1 : c.s - 0.2) + off); stopAt = c.e + off + 0.25;
   const pr = media.play(); if (pr && pr.catch) pr.catch(() => {});
 }
 // 스페이스: 문장 재생 중이면 그 자리에서 일시정지, 멈춘 상태면 이어서 재생. 문장이 끝난 뒤(stopAt === null)에는 아무 일도 하지 않음
@@ -537,8 +545,17 @@ document.addEventListener('keydown', e => {
   if (ch) { e.preventDefault(); $('type').focus(); if (isA(ch)) typeChar(ch); }
 });
 const rf = f => () => { f(); $('type').focus(); };
-$('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(playCur); $('bFav').onclick = rf(favKey);
+$('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(() => playCur()); $('bFav').onclick = rf(favKey);
 $('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = pos >= tot() ? 0 : tot(); render(); });
+/* 단어 클릭: 그 단어부터 문장 끝까지 재생. 가려진 동안은 투명 입력칸이 위에 있어 좌표로 단어를 찾음. 드래그(번역용 선택)는 제외 */
+let downAt = null;
+const sbox = $('sent').parentElement;
+sbox.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+sbox.addEventListener('click', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5 || e.detail > 1) return;
+  const w = document.elementsFromPoint(e.clientX, e.clientY).map(x => x.closest('#sent .w')).find(Boolean);
+  if (w) { pendingPlay = false; playCur(+w.dataset.w); }
+});
 function reNav(i) { redo = null; nav = P.cues.map((c, k) => k); ni = Math.max(0, Math.min(i, nav.length - 1)); }
 $('bJoin').onclick = () => {
   const i = cur(); if (i >= P.cues.length - 1) return;
@@ -549,8 +566,9 @@ $('bSplit').onclick = () => {
   const i = cur(), c = P.cues[i];
   const parts = c.text.match(/[^.?!…]+[.?!…]+["'”’)\]]*|[^.?!…]+$/g)?.map(t => t.trim()).filter(t => /[A-Za-z0-9]/.test(t)) || [];
   if (parts.length < 2) { $('tm').textContent = '나눌 문장부호(. ? !)가 없습니다.'; return; }
+  const pw = parts.map(t => toks(t).length), w = c.w && c.w.length === toks(c.text).length && pw.reduce((a, b) => a + b, 0) === c.w.length ? c.w : null; let wi = 0;
   const L = parts.reduce((n, t) => n + t.length, 0), span = Math.max(0, c.e - c.s); let t0 = c.s, acc = 0;
-  const cues = parts.map(t => { acc += t.length; const e = +(c.s + span * acc / L).toFixed(2); const r = { s: t0, e, text: t }; t0 = e; return r; });
+  const cues = parts.map((t, j) => { acc += t.length; const a = wi; wi += pw[j]; const e = w ? (wi < w.length ? w[wi] : c.e) : +(c.s + span * acc / L).toFixed(2); const r = { s: t0, e, text: t }; if (w) r.w = w.slice(a, wi); t0 = e; return r; });
   const done = {}, fav = {}; const shift = parts.length - 1;
   Object.keys(P.done).forEach(k => { k = +k; if (k < i) done[k] = true; else if (k > i) done[k + shift] = true; else cues.forEach((x, j) => done[i + j] = true); });
   Object.keys(P.fav).forEach(k => { k = +k; if (k < i) fav[k] = true; else if (k > i) fav[k + shift] = true; else cues.forEach((x, j) => fav[i + j] = true); });
