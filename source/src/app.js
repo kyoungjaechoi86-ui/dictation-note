@@ -129,7 +129,8 @@ async function checkHelper() {
   try {
     const r = await fetch(cfg.helper.replace(/\/$/, '') + '/health', { cache: 'no-store' });
     const j = await r.json(); helperOk = !!j.ok;
-    $('helperSt').innerHTML = '<span class="ok">Whisper 도우미 연결됨</span> (모델 ' + esc(j.model) + '). 파일을 고르면 이 PC에서 무료로 문장을 나눕니다.';
+    $('helperSt').innerHTML = '<span class="ok">Whisper 도우미 연결됨</span> (버전 ' + esc(j.version || '?') + ', 모델 ' + esc(j.model) + '). 파일을 고르면 이 PC에서 무료로 문장을 나눕니다.'
+      + (parseFloat(j.version) >= 1.6 ? '' : '<br><b>도우미가 옛 버전이라 영상이 360p로 저장됩니다.</b> 480p로 올리려면 도우미를 1.6으로 교체해 주세요.');
   } catch {
     helperOk = false;
     $('helperSt').innerHTML = '새 프로젝트 분석은 <b>윈도우 PC에서 Whisper 도우미(start.bat)를 켠 상태</b>에서만 됩니다. 이 기기에서는 만들어진 프로젝트로 연습할 수 있습니다.';

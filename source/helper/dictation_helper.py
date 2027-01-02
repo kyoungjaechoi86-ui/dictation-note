@@ -8,8 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("DICT_PORT", "8765"))
 MODEL = os.environ.get("DICT_MODEL", "small.en")   # 더 정확: medium.en (느림), 더 빠름: base.en
-QUALITY = os.environ.get("DICT_QUALITY", "28")         # 영상 화질: 낮을수록 선명하고 큼 (23~32)
-VERSION = "1.5"
+QUALITY = os.environ.get("DICT_QUALITY", "23")         # 영상 화질: 낮을수록 선명하고 큼 (23~32)
+VERSION = "1.6"
 
 jobs = {}
 jobs_lock = threading.Lock()
@@ -132,14 +132,14 @@ def merge_short(res, max_words=2, gap=1.2):
 
 
 def compress(src, dur, has_video, job):
-    """아이패드·크롬에서 재생되는 MP4로 변환·압축 (영상 360p, 말소리 우선)"""
+    """아이패드·크롬에서 재생되는 MP4로 변환·압축 (영상 최대 480p·1200kbps, 원본이 더 작으면 원본 크기 유지)"""
     ff = ffmpeg_exe()
     out_dir = tempfile.mkdtemp(prefix="dict_")
     if has_video:
         out = os.path.join(out_dir, "media.mp4")
         set_job(job, stage="compress", msg="MP4로 변환·압축 중")
-        cmd = [ff, "-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'min(360,ih)'",
-               "-c:v", "libx264", "-preset", "slow", "-crf", QUALITY, "-maxrate", "500k", "-bufsize", "1000k",
+        cmd = [ff, "-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=-2:'min(480,ih)'",
+               "-c:v", "libx264", "-preset", "slow", "-crf", QUALITY, "-maxrate", "1200k", "-bufsize", "2400k",
                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k", "-ac", "2", "-movflags", "+faststart", out]
         r = subprocess.run(cmd, capture_output=True)
         if r.returncode == 0:
