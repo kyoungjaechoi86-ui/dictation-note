@@ -100,6 +100,10 @@ details.guide ol{margin:8px 0 0;padding-left:20px}details.guide li{margin:4px 0}
 .sheet:focus-within{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 25%,transparent)}
 .thint{margin:6px 0 0;font-size:13px;color:var(--mute)}.sheet:focus-within .thint{visibility:hidden}
 #sent.wrong .cur{background:light-dark(#ffd6d6,#5a1f1f)}
+.ebox{display:none}.sheet.editing .ebox{display:block}.sheet.editing .sbox,.sheet.editing .thint,.sheet.editing .meta{display:none}
+#editText{display:block;min-height:0;max-height:40vh;resize:none;padding:4px 8px;font:500 clamp(18px,2.3vw,25px)/1.5 "JetBrains Mono",monospace}
+.pr:has(.editing) #bPlay kbd{visibility:hidden}
+.ebox .row{margin-top:8px;font-size:14px}.ebox button{min-height:38px;font-size:14px}.ebox kbd{margin-left:6px}
 .meta{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:8px;align-items:center}
 .meta b{color:var(--ink);font-variant-numeric:tabular-nums}
 .meta button{font-size:13px;min-height:34px;padding:0 10px}
@@ -224,10 +228,15 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
       <span class="sp"></span>
       <button id="bJoin" title="이 문장과 다음 문장을 하나로">＋ 합치기</button>
       <button id="bSplit" title="문장부호(. ? !) 기준으로 나누기">✂ 나누기</button>
+      <button id="bEdit" title="잘못 적힌 문장을 직접 고치기">✎ 수정하기</button>
       <button id="bList">문장 목록</button>
     </div>
-    <div class="sheet">
+    <div class="sheet" id="sheet">
       <div class="sbox"><div id="sent" aria-live="polite"></div><input id="type" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"  aria-label="받아쓰기 입력"></div>
+      <div class="ebox">
+        <textarea id="editText" rows="1" lang="en" autocomplete="off" autocorrect="off" aria-label="문장 수정"></textarea>
+        <div class="row"><button class="pri" id="bEditSave">저장<kbd>Enter</kbd></button><button id="bEditCancel">취소<kbd>Esc</kbd></button><span class="bad" id="editMsg" role="status"></span></div>
+      </div>
       <p class="thint" id="thint">문장을 누르고 들리는 대로 입력하세요 (띄어쓰기·부호·대소문자 생략) · <kbd>Space</kbd> 일시정지/이어서 재생 · 단어 클릭 = 그 단어부터 재생</p>
       <div class="meta">
         <span>완료 <b id="doneN">0</b></span><span id="tm"></span>
@@ -267,6 +276,6 @@ kbd{font:11px "JetBrains Mono",monospace;border:1px solid var(--line);border-bot
   </section>
 </div>
 
-<script type="module" src="app.js?v=7d6a529174"></script>
+<script type="module" src="app.js?v=0191317d26"></script>
 </body>
 </html>
