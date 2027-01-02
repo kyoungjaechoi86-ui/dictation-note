@@ -66,6 +66,19 @@ function wordTimes(c) {
   const wt = ts.map(t => letters(t).length + 1 + (/[,;:.?!…—-]["'”’)\]]*$/.test(t) ? 3 : 0)), L = wt.reduce((a, b) => a + b, 0) || 1;
   let acc = 0; return wt.map(x => { const s = c.s + Math.max(0, c.e - c.s) * acc / L; acc += x; return +s.toFixed(2); });
 }
+/* 문장을 고쳤을 때: 앞뒤로 그대로인 단어의 시간은 유지하고, 바뀐 부분만 그 구간 안에서 글자 수 비율로 나눔 */
+function retime(c, text) {
+  const a = toks(c.text), b = toks(text), w = c.w;
+  if (!w || w.length !== a.length) return null;
+  if (a.length === b.length) return w;
+  const same = (x, y) => letters(x).join('') === letters(y).join(''), m = Math.min(a.length, b.length);
+  let h = 0, t = 0;
+  while (h < m && same(a[h], b[h])) h++;
+  while (t < m - h && same(a[a.length - 1 - t], b[b.length - 1 - t])) t++;
+  if (h + t === a.length) { if (h) h--; else t--; } // 단어를 끼워 넣기만 한 경우: 옆 단어의 구간을 나눠 씀
+  const s = h ? w[h] : Math.min(c.s, w[0]), e = t ? w[a.length - t] : c.e;
+  return [...w.slice(0, h), ...wordTimes({ s, e, text: b.slice(h, b.length - t).join(' ') }), ...w.slice(a.length - t)];
+}
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------------- 상태 ---------------- */
@@ -83,7 +96,7 @@ function show(v, push = true) {
   view = v;
   ['Home', 'Proj', 'Prac', 'Set'].forEach(n => $('v' + n).classList.toggle('hide', n.toLowerCase() !== v));
   $('crumb').textContent = v === 'proj' && P ? '› ' + P.name : v === 'prac' && P ? '› ' + P.name + ' › 받아쓰기' : v === 'set' ? '› 설정' : '';
-  if (v !== 'prac') { media.pause(); try { speechSynthesis.cancel(); } catch {} }
+  if (v !== 'prac') { endEdit(); media.pause(); try { speechSynthesis.cancel(); } catch {} }
   if (push && location.hash !== '#' + v) history.pushState({ v }, '', '#' + v);
   window.scrollTo(0, 0);
 }
@@ -446,7 +459,7 @@ $('fRelink').onchange = async () => {
 // 완료한 문장은 받아쓴 내용을 그대로 보여 줌. '즐겨찾기만 연습'(redo)은 복습이므로 이번에 다시 맞힌 문장만 보여 줌
 let redo = null;
 const startPos = () => P.done[cur()] && (!redo || redo.has(cur())) ? tot() : 0;
-function go(k, play = true) { if (k < 0 || k >= nav.length) return; ni = k; pos = startPos(); if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playWhenReady(); else if (media.paused) stopAt = null; }
+function go(k, play = true) { if (k < 0 || k >= nav.length) return; endEdit(); ni = k; pos = startPos(); if (P.idx !== cur()) { P.idx = cur(); persist(); } render(); if (play) playWhenReady(); else if (media.paused) stopAt = null; }
 const tot = () => letters(P.cues[cur()].text).length;
 function render() {
   const i = cur(), c = P.cues[i], done = pos >= tot();
@@ -462,7 +475,8 @@ function render() {
   }).join(' ');
   $('sent').closest('.sheet').classList.toggle('fin', done); $('bShow').textContent = done ? '다시 쓰기' : '정답 보기'; $('doneN').textContent = Object.keys(P.done).length + ' / ' + P.cues.length;
   $('tm').textContent = P.demo ? '' : fmt(c.s) + ' – ' + fmt(c.e);
-  $('bPrev').disabled = ni === 0; $('bNext').disabled = ni === nav.length - 1;
+  $('bPrev').disabled = !!editing || ni === 0; $('bNext').disabled = !!editing || ni === nav.length - 1;
+  ['bJoin', 'bSplit', 'bEdit', 'bList'].forEach(b => { $(b).disabled = !!editing; });
 }
 let pendingPlay = false;
 function playWhenReady() {
@@ -489,7 +503,7 @@ function tick() { if (stopAt !== null && media.currentTime >= stopAt) { media.pa
 media.addEventListener('play', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); });
 function complete() {
   P.done[cur()] = true; if (redo) redo.add(cur()); persist(); render();
-  if ($('oAuto').checked && ni < nav.length - 1) { const k = ni; setTimeout(() => { if (ni === k && view === 'prac') go(ni + 1); }, 1500); }
+  if ($('oAuto').checked && ni < nav.length - 1) { const k = ni; setTimeout(() => { if (ni === k && view === 'prac' && !editing) go(ni + 1); }, 1500); }
 }
 function typeChar(ch) {
   if (pos >= tot()) return;
@@ -539,12 +553,12 @@ $('type').addEventListener('keydown', e => {
   if (ch) { e.preventDefault(); typeChar(ch); }
 });
 document.addEventListener('keydown', e => {
-  if (view !== 'prac' || e.target === $('type') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if (view !== 'prac' || editing || e.target === $('type') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (keys(e)) { $('type').focus(); return; }
   const ch = codeChar(e) || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey ? e.key : null);
   if (ch) { e.preventDefault(); $('type').focus(); if (isA(ch)) typeChar(ch); }
 });
-const rf = f => () => { f(); $('type').focus(); };
+const rf = f => () => { f(); (editing ? $('editText') : $('type')).focus(); };
 $('bPrev').onclick = rf(() => go(ni - 1)); $('bNext').onclick = rf(() => go(ni + 1)); $('bPlay').onclick = rf(() => playCur()); $('bFav').onclick = rf(favKey);
 $('bHint').onclick = rf(hint); $('bWord').onclick = rf(word); $('bShow').onclick = rf(() => { pos = pos >= tot() ? 0 : tot(); render(); });
 /* 단어 클릭: 그 단어부터 문장 끝까지 재생. 가려진 동안은 투명 입력칸이 위에 있어 좌표로 단어를 찾음. 드래그(번역용 선택)는 제외 */
@@ -575,8 +589,40 @@ $('bSplit').onclick = () => {
   P.cues.splice(i, 1, ...cues); P.done = done; P.fav = fav; P.idx = i; P.ko = {};
   persist(); reNav(i); go(ni, false); $('type').focus();
 };
+/* 문장 수정: 음성인식이 잘못 적은 문장을 직접 고침. 완료·즐겨찾기 표시와 시간은 그대로 둠 */
+let editing = null; // { i, text } 수정 중인 문장 번호와 고치기 전 내용
+function endEdit() {
+  if (!editing) return; editing = null;
+  $('sheet').classList.remove('editing');
+}
+function editFit() { const t = $('editText'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
+function editMsg(t) { $('editMsg').textContent = t || ''; }
+$('bEdit').onclick = () => {
+  const i = cur(), t = $('editText'); editing = { i, text: P.cues[i].text };
+  $('sheet').classList.add('editing'); t.value = editing.text; editMsg(); render(); editFit(); t.focus();
+};
+function cancelEdit() { endEdit(); render(); $('type').focus(); }
+function saveEdit() {
+  if (!editing) return;
+  const text = $('editText').value.replace(/\s+/g, ' ').trim(), c = P.cues[editing.i];
+  if (!letters(text).length) return editMsg('영어 문장을 입력해 주세요.');
+  if (!c || c.text !== editing.text) return editMsg('다른 기기에서 이 문장이 바뀌었습니다. 취소한 뒤 다시 수정해 주세요.');
+  if (text === c.text) return cancelEdit();
+  const old = letters(c.text), now = letters(text), full = pos >= old.length, w = retime(c, text);
+  c.text = text; if (w) c.w = w; else delete c.w;
+  // 이미 맞힌 앞부분은 고친 문장과 글자가 같은 데까지만 유지
+  if (full) pos = now.length; else { let k = 0; while (k < pos && old[k] === now[k]) k++; pos = k; }
+  endEdit(); persist(); render(); $('type').focus();
+  if (!full && pos >= now.length) complete();
+}
+$('bEditSave').onclick = saveEdit; $('bEditCancel').onclick = cancelEdit;
+$('editText').addEventListener('input', () => { editFit(); editMsg(); });
+$('editText').addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') { e.preventDefault(); saveEdit(); } else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); }
+});
 $('bList').onclick = () => { filter = 'all'; renderProj(); show('proj'); };
-$('speed').onchange = () => { cfg.speed = $('speed').value; saveCfg(); $('type').focus(); };
+$('speed').onchange = () => { cfg.speed = $('speed').value; saveCfg(); (editing ? $('editText') : $('type')).focus(); };
 $('oAuto').onchange = () => { cfg.auto = $('oAuto').checked; saveCfg(); };
 $('oOffset').onchange = () => { P.offset = +$('oOffset').value || 0; persist(); };
 
